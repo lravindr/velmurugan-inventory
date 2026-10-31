@@ -1,0 +1,16 @@
+{
+  "name": "vinv",
+  "private": true,
+  "workspaces": [
+    "apps/api",
+    "apps/web"
+  ],
+  "scripts": {
+    "db:migrate": "npm -w apps/api run migrate",
+    "db:seed": "npm -w apps/api run seed",
+    "dev:api": "npm -w apps/api run dev",
+    "dev:web": "npm -w apps/web run dev",
+    "typecheck": "npm -w apps/api run typecheck && npm -w apps/web run typecheck",
+    "db:reset": "npm -w apps/api run reset -- --yes && npm run db:migrate && npm run db:seed"
+  }
+}

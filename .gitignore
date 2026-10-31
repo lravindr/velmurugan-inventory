@@ -1,0 +1,13 @@
+node_modules/
+dist/
+.env
+*.log
+.DS_Store
+
+# Local environment and private data
+.env
+.env.*
+!.env.example
+*.csv
+*.dump
+*.sql.gz
