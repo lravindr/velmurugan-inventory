@@ -13,6 +13,7 @@ updates:
       - dependency-name: "expo*"
       - dependency-name: "react-native*"
       - dependency-name: "react"
+      - dependency-name: "typescript"   # Expo pins the TypeScript version per SDK
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: monthly }
