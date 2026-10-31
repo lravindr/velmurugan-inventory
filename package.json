@@ -11,6 +11,7 @@
     "dev:api": "npm -w apps/api run dev",
     "dev:web": "npm -w apps/web run dev",
     "typecheck": "npm -w apps/api run typecheck && npm -w apps/web run typecheck",
-    "db:reset": "npm -w apps/api run reset -- --yes && npm run db:migrate && npm run db:seed"
+    "db:reset": "npm -w apps/api run reset -- --yes && npm run db:migrate && npm run db:seed",
+    "test": "npm -w apps/api test"
   }
 }

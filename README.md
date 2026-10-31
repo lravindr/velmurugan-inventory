@@ -27,6 +27,7 @@ Other commands:
 | Command | What it does |
 |---|---|
 | `npm run typecheck` | Type-checks API and web |
+| `npm test` | API integration tests (110 tests, ~5 s). Each test file gets a fresh `vinv_test` database; your `vinv` data is never touched |
 | `npm run db:reset` | **Deletes all data**, recreates the schema and the superadmin user |
 
 `DATABASE_URL` (default `postgres:///vinv`) and `PORT` (default `3001`) configure the API.
@@ -63,6 +64,19 @@ apps/web      React + Vite front end
   src/pages/    one file per screen
 docs/         requirements, design, analysis of the old app
 ```
+
+## Tests
+
+`apps/api/test/` drives the real API (in-process, via `app.inject`) against a real
+PostgreSQL database, so locks, constraints and transactions are exercised for real.
+One file per area: `auth`, `permissions` (the role table, checked server-side),
+`masters` (users, settings, stores, items, rates), `receiving` (numbering, barcodes,
+expiry), `stock` (figures, adjustments incl. concurrent ones, write-offs, inspection,
+ledger integrity), `import` (CSV rules, all-or-nothing), `alerts`.
+
+Fixtures live in `test/helpers.ts` (`makeUser`, `makeItem`, `receive`, `stockedItem`,
+`month(offset)` for expiry dates relative to today). CI runs the same suite with a
+PostgreSQL 16 service on every pull request.
 
 ## Where the stock rules live
 
