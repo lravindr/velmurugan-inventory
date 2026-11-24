@@ -91,11 +91,11 @@ describe('sessions', () => {
     assert.equal(again.status, 401);
   });
 
-  it('does not let a sales rep sign in with a password (they use OTP)', async () => {
+  it('lets a sales rep sign in with a username and password like everyone else', async () => {
     const rep = await t.makeUser('REP');
-    const [u] = await t.sql('SELECT username, password_hash FROM app_user WHERE id = $1', [rep.id]);
-    assert.equal(u.username, null);
-    assert.equal(u.password_hash, null);
+    const me = await t.get('/auth/me', rep.token);
+    assert.equal(me.status, 200);
+    assert.ok(me.body.caps.includes('orders.create'));
   });
 
   it('records each sign-in in the activity log', async () => {

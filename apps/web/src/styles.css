@@ -128,9 +128,68 @@ table.grid tr.inactive td { color: #999; }
 .label .t { font-size: 8pt; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .label .m { font-size: 7.5pt; display: flex; justify-content: space-between; gap: 1.5mm; white-space: nowrap; }
 .label svg { width: 100%; height: auto; max-height: 17mm; flex: 1; min-height: 0; }
+/* A4 documents: invoices and load sheets */
+.print-page { background: #fff; max-width: 210mm; margin: 0 auto; padding: 12mm; color: #000; font-size: 12px; }
+.print-head { display: flex; justify-content: space-between; gap: 16px; border-bottom: 2px solid #000; padding-bottom: 8px; margin-bottom: 10px; }
+.print-head .company { font-size: 18px; font-weight: 800; letter-spacing: .5px; }
+.print-head .doc-title { font-size: 18px; font-weight: 800; letter-spacing: 2px; }
+.bill-to { margin-bottom: 10px; }
+.print-table { width: 100%; border-collapse: collapse; margin: 8px 0; }
+.print-table th, .print-table td { border: 1px solid #999; padding: 4px 6px; text-align: left; }
+.print-table th { background: #eee; }
+.print-table .n { text-align: right; font-variant-numeric: tabular-nums; }
+.print-table .store-row td { background: #f6f6f6; }
+.sign { display: flex; justify-content: space-between; margin-top: 40px; }
+.sign span { border-top: 1px solid #000; padding-top: 4px; min-width: 150px; text-align: center; }
+@page { size: A4; margin: 10mm; }
+
 @media print {
+  .print-page { padding: 0; max-width: none; }
   .topbar, .no-print { display: none !important; }
   main { padding: 0; max-width: none; }
   body { background: #fff; }
   .label { border: none; page-break-inside: avoid; }
 }
+
+/* Phone layout (reps on phone browsers): collapsible menu, full-screen dialogs, cards instead of tables. */
+.menu-toggle { display: none; }
+.cards { display: flex; flex-direction: column; gap: 8px; }
+.card { background: #fff; border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; text-align: left; width: 100%; font: inherit; color: inherit; }
+button.card { font-weight: 400; cursor: pointer; }
+button.card:hover { background: #fff; }
+.card.ok { background: var(--ok); border-color: #9fd394; }
+.card.pending { background: var(--pending); }
+.card .t { font-weight: 700; font-size: 15px; }
+.card .s { color: var(--muted); font-size: 13px; margin-top: 2px; }
+.card .line { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.stepper { display: inline-flex; align-items: center; gap: 4px; }
+.stepper button { width: 40px; height: 40px; padding: 0; font-size: 20px; }
+.stepper input { width: 56px; height: 40px; text-align: center; font-size: 16px; }
+
+@media (max-width: 700px) {
+  :root { font-size: 15px; }
+  main { padding: 8px; }
+  .topbar { flex-wrap: wrap; gap: 8px; padding: 8px 10px; }
+  .topbar .brand { flex: 1; }
+  .menu-toggle { display: inline-block; }
+  .topbar nav, .topbar .who { display: none; }
+  .topbar.open nav { display: flex; flex-direction: column; width: 100%; }
+  .topbar.open nav a { padding: 10px 12px; font-size: 15px; }
+  .topbar.open .who { display: block; width: 100%; text-align: left; padding: 6px 12px 4px; }
+  .section > .body { padding: 8px; }
+  .toolbar > input, .toolbar > select { flex: 1 1 100%; }
+  .toolbar .grow { display: none; }
+  input, select, textarea { font-size: 16px; padding: 8px 10px; } /* 16px stops iOS zooming in on focus */
+  button, .btn { padding: 9px 14px; }
+  button.small { padding: 6px 10px; font-size: 13px; }
+  .form { grid-template-columns: 1fr; gap: 4px; }
+  .form > span:empty { display: none; }
+  .tiles { grid-template-columns: 1fr 1fr; gap: 8px; }
+  .modal-back { padding: 0; }
+  .modal, .modal.wide { width: 100%; min-height: 100%; border-radius: 0; border: none; display: flex; flex-direction: column; }
+  .modal .content { padding: 10px; flex: 1; }
+  .modal .actions { position: sticky; bottom: 0; background: #fffbe0; flex-wrap: wrap; justify-content: stretch; }
+  .modal .actions > button { flex: 1; }
+  .login { margin: 4vh 12px; }
+}
+.btn.small { padding: 2px 8px; font-size: 12px; }

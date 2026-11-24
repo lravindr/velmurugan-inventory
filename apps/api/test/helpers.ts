@@ -59,7 +59,7 @@ export async function startTestApp() {
   let seq = 0;
   const unique = (prefix: string) => `${prefix}${++seq}`;
 
-  /** Creates a user through the API and signs them in (unless they're rep-only). */
+  /** Creates a user through the API and signs them in. */
   async function makeUser(kind: 'SALES_ADMIN' | 'WAREHOUSE' | 'REP' | 'SUPER_ADMIN') {
     const username = unique(kind.toLowerCase());
     const password = 'secret123';
@@ -69,19 +69,16 @@ export async function startTestApp() {
       WAREHOUSE: { role: 'EMPLOYEE', is_warehouse: true },
       REP: { role: 'EMPLOYEE', is_sales_rep: true, phone: String(9000000000 + seq) },
     }[kind];
-    const isRep = kind === 'REP';
-    const r = await post('/users', adminToken, {
-      full_name: username, ...body, ...(isRep ? {} : { username, password }),
-    });
+    const r = await post('/users', adminToken, { full_name: username, ...body, username, password });
     if (r.status !== 200) throw new Error(`makeUser ${kind}: ${JSON.stringify(r.body)}`);
-    return { id: r.body.id as number, username, password, token: isRep ? '' : await login(username, password) };
+    return { id: r.body.id as number, username, password, token: await login(username, password) };
   }
 
   /** Manufacturer + item, both new. */
   async function makeItem(opts: { minStock?: number | null } = {}) {
     const m = await post('/manufacturers', adminToken, { name: unique('MFR') });
     const i = await post('/items', adminToken, {
-      manufacturer_id: m.body.id, name: unique('Item '), content: '12 JAR', min_stock: opts.minStock ?? null,
+      manufacturer_id: m.body.id, name: unique('Item '), content: '12 JAR', item_group: 'Test group', min_stock: opts.minStock ?? null,
     });
     return { manufacturerId: m.body.id as number, itemId: i.body.id as number };
   }
@@ -100,6 +97,24 @@ export async function startTestApp() {
     return { manufacturerId, itemId, skuId: batch.sku_id as number, batchId: batch.id as number, barcode: batch.barcode as string };
   }
 
+  /** A store in a (new or existing) district, at the given rate tier. */
+  async function makeStore(rateTier: 1 | 2 | 3 = 1, district = 'DHARMAPURI') {
+    let d = (await sql('SELECT id FROM district WHERE name = $1', [district]))[0];
+    if (!d) d = (await post('/districts', adminToken, { name: district })).body;
+    let a = (await sql('SELECT id FROM area WHERE district_id = $1 LIMIT 1', [d.id]))[0];
+    if (!a) a = (await post('/areas', adminToken, { district_id: d.id, name: district + ' TOWN' })).body;
+    const s = await post('/stores', adminToken, { name: unique('Store '), area_id: a.id, rate_tier: rateTier, distance: 'NEAR' });
+    return { storeId: s.body.id as number, districtId: d.id as number };
+  }
+
+  /** Draft + submit in one go; returns the full API response of the submit. */
+  async function placeOrder(token: string, storeId: number, lines: { sku_id: number; qty: number }[]) {
+    const draft = await post('/orders', token, { store_id: storeId, lines });
+    if (draft.status !== 200) throw new Error(`draft: ${JSON.stringify(draft.body)}`);
+    const r = await post(`/orders/${draft.body.id}/submit`, token);
+    return { ...r, orderId: draft.body.id as number };
+  }
+
   async function sql<T = any>(text: string, params: unknown[] = []): Promise<T[]> {
     return (await pool.query(text, params)).rows;
   }
@@ -109,7 +124,7 @@ export async function startTestApp() {
     await pool.end();
   }
 
-  return { app, pool, call, get, post, put, csv, login, adminToken, makeUser, makeItem, receive, stockedItem, sql, unique, close };
+  return { app, pool, call, get, post, put, csv, login, adminToken, makeUser, makeItem, receive, stockedItem, makeStore, placeOrder, sql, unique, close };
 }
 
 export type TestApp = Awaited<ReturnType<typeof startTestApp>>;

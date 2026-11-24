@@ -1,10 +1,11 @@
 import { useState } from 'react';
 import { api, num, qs, useLoad } from '../api';
-import { Empty, ErrorBox, Loading, Modal, NumberInput, Section, useAction, useCan } from '../components';
+import { Empty, ErrorBox, GroupSelect, Loading, Modal, NumberInput, Section, useAction, useCan } from '../components';
 
 export function Items() {
   const can = useCan();
   const [manufacturerId, setManufacturerId] = useState<number | null>(null);
+  const [group, setGroup] = useState('');
   const [q, setQ] = useState('');
   const [showInactive, setShowInactive] = useState(false);
   const [editing, setEditing] = useState<any>(null);
@@ -12,8 +13,8 @@ export function Items() {
   const [addingMrp, setAddingMrp] = useState<any>(null);
 
   const mfs = useLoad(() => api('/manufacturers'), []);
-  const items = useLoad(() => api(`/items${qs({ manufacturer_id: manufacturerId, q, include_inactive: showInactive })}`),
-    [manufacturerId, q, showInactive]);
+  const items = useLoad(() => api(`/items${qs({ manufacturer_id: manufacturerId, item_group: group, q, include_inactive: showInactive })}`),
+    [manufacturerId, group, q, showInactive]);
   const reloadAll = () => { mfs.reload(); items.reload(); };
 
   return (
@@ -41,6 +42,7 @@ export function Items() {
         <button className="small" onClick={() => setEditing({ manufacturer_id: manufacturerId ?? '', name: '', unit: 'BOX', content: '',
           item_group: '', min_stock: null, active: true })}>+ New item</button>}>
         <div className="toolbar">
+          <GroupSelect manufacturerId={manufacturerId} value={group} onChange={setGroup} />
           <input placeholder="Search item" value={q} onChange={(e) => setQ(e.target.value)} />
           <label className="row"><input type="checkbox" checked={showInactive} onChange={(e) => setShowInactive(e.target.checked)} /> Show inactive</label>
           <span className="grow" />
@@ -81,6 +83,11 @@ export function Items() {
 function ItemForm({ item, manufacturers, onClose, onSaved }: { item: any; manufacturers: any[]; onClose: () => void; onSaved: () => void }) {
   const [f, setF] = useState({ ...item, min_stock: item.min_stock ?? '' });
   const { busy, error, run } = useAction();
+  // Group is required on new items; old imported items without one can still be edited (API enforces the same).
+  const needsGroup = !f.item_group.trim() && (!item.id || !!item.item_group);
+  // Suggest the manufacturer's existing groups so "Double Egg" isn't retyped as "Double egg".
+  const groups = useLoad(() => (f.manufacturer_id ? api(`/item-groups${qs({ manufacturer_id: f.manufacturer_id })}`) : Promise.resolve([])),
+    [f.manufacturer_id]);
   const save = async () => {
     const body = { manufacturer_id: Number(f.manufacturer_id), name: f.name, unit: f.unit, content: f.content,
       item_group: f.item_group, min_stock: f.min_stock === '' ? null : Number(f.min_stock), active: f.active };
@@ -89,7 +96,7 @@ function ItemForm({ item, manufacturers, onClose, onSaved }: { item: any; manufa
   };
   return (
     <Modal title={item.id ? 'Edit item' : 'New item'} onClose={onClose}
-      actions={<><button className="secondary" onClick={onClose}>Cancel</button><button disabled={busy || !f.name || !f.manufacturer_id} onClick={save}>Save</button></>}>
+      actions={<><button className="secondary" onClick={onClose}>Cancel</button><button disabled={busy || !f.name || !f.manufacturer_id || needsGroup} onClick={save}>Save</button></>}>
       <ErrorBox error={error} />
       <div className="form">
         <label>Manufacturer</label>
@@ -100,7 +107,8 @@ function ItemForm({ item, manufacturers, onClose, onSaved }: { item: any; manufa
         <label>Item name</label><input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} autoFocus />
         <label>Unit</label><input value={f.unit} onChange={(e) => setF({ ...f, unit: e.target.value })} placeholder="BOX" />
         <label>Content</label><input value={f.content} onChange={(e) => setF({ ...f, content: e.target.value })} placeholder="12 JAR" />
-        <label>Group</label><input value={f.item_group} onChange={(e) => setF({ ...f, item_group: e.target.value })} placeholder="optional" />
+        <label>Group *</label><input value={f.item_group} onChange={(e) => setF({ ...f, item_group: e.target.value })} placeholder="e.g. Double Egg" list="item-groups" />
+        <datalist id="item-groups">{groups.data?.map((g: any) => <option key={g.name} value={g.name} />)}</datalist>
         <label>Minimum stock</label><NumberInput className="" value={f.min_stock} onChange={(v) => setF({ ...f, min_stock: v })} placeholder="boxes, optional" />
         <label>Active</label><input type="checkbox" checked={f.active} onChange={(e) => setF({ ...f, active: e.target.checked })} style={{ justifySelf: 'start' }} />
       </div>

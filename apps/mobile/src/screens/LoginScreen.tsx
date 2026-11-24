@@ -34,7 +34,6 @@ export function LoginScreen() {
           <Input placeholder="Username" value={username} onChangeText={setUsername} autoCapitalize="none" autoCorrect={false} />
           <Input placeholder="Password" value={password} onChangeText={setPassword} secureTextEntry onSubmitEditing={submit} />
           <Button title={busy ? 'Signing in…' : 'Sign in'} onPress={submit} disabled={busy || !username || !password} />
-          <Text style={{ color: C.muted, fontSize: 12 }}>Sales reps will sign in with a phone OTP (coming in Milestone 2).</Text>
         </View>
       </ScrollView>
     </KeyboardAvoidingView>

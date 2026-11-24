@@ -107,6 +107,7 @@ export function Receive() {
           <button className="secondary" disabled={!manufacturerId} onClick={() => setLines((ls) => [...ls, blankLine()])}>+ Add line</button>
           <span className="grow" />
           <span>Total boxes: <b>{totalBoxes}</b></span>
+          {(!manufacturerId || !vehicle) && <span className="muted">Enter the {!manufacturerId ? 'manufacturer' : 'vehicle number'} to save</span>}
           <button disabled={busy || !manufacturerId || !vehicle} onClick={save}>{busy ? 'Saving…' : 'Save receipt'}</button>
         </div>
         {!can('cost.view') && <p className="muted" style={{ margin: 0 }}>Cost per box is entered by admins later.</p>}

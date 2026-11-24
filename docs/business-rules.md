@@ -1,8 +1,8 @@
 # Business Rules (agreed with product owner)
 
 ## Stores (customers)
-0. **Store master.** Each store has: name, address, place/town, PIN, **district**,
-   **area** (a sub-region within the district), mobile, GSTIN (optional), **rate tier**
+0. **Store master.** Each store has: name, address, PIN, **district**,
+   **area** (the town/place within the district; there is no separate place field), mobile, GSTIN (optional), **rate tier**
    (1/2/3 → which of R1/R2/R3 it is billed at) and **distance** (Near/Far, used in rep
    reports). Districts and their areas are maintained as lists; every store belongs to
    exactly one district and one area. Orders, loads and reports filter by district → area.
@@ -49,7 +49,14 @@
 10. **Three user types:** Super Admin, Sales Admin, Employee. Each Employee has one or both
     responsibilities: **Sales Rep** and **Warehouse**.
 11. **Rates and stock adjustments are Super Admin only.** Others can see rates but not
-    change them.
+    change them directly.
+11a. **Price approvals.** A Sales Admin can *propose* R1/R2/R3 for an item + MRP from
+    Rate Update; the proposal lands on the Super Admin's **Price approvals** page and
+    nothing changes until a Super Admin approves it (rejecting needs a reason, which the
+    proposer sees). This includes the first rates of a new MRP, which stays unorderable
+    until approved. One pending proposal per item + MRP (a newer one replaces it); the
+    proposer can withdraw it. A Super Admin's own edits and the price-list import apply
+    directly. Every proposal, approval and rejection is in the activity log.
 12. **Sales Reps** can order for any customer but see only their own orders and reports.
 12a. **Any number of users per role.** There can be several Super Admins, Sales Admins,
     Sales Reps and Warehouse staff. Sales Admins all share everything (no district
@@ -64,7 +71,8 @@
 |---|---|---|---|---|
 | Users, roles, company settings | ✓ | | | |
 | Item master (items, manufacturers) | ✓ | | | |
-| Rate Update (R1/R2/R3) | ✓ | view | | |
+| Rate Update (R1/R2/R3) | ✓ | view, propose (R11a) | | |
+| Approve price changes | ✓ | | | |
 | Stock adjustments | ✓ | | | |
 | Customers & districts | ✓ | ✓ | | |
 | Receive stock (purchases, barcodes) | ✓ | | | ✓ |
@@ -154,14 +162,14 @@ All cells confirmed by the product owner.
 ## Reports & access
 38. **Reports in v1:** fixed set of stock, order, sales and rep reports, each exportable
     to CSV/Excel. Configurable report builder deferred.
-39. **Login:** Super Admins, Sales Admins and Warehouse log in with username + password;
-    Sales Reps log in with phone OTP (needs an SMS provider). Leavers are deactivated,
-    never deleted.
+39. **Login:** everyone, Sales Reps included, logs in with username + password. No SMS
+    OTP (dropped by the product owner, Nov 2026). Leavers are deactivated, never deleted.
 40. **Online only.** Reps need mobile signal; no offline drafts.
 41. **Only admins add stores.** Reps cannot create stores (see rule 0).
 
 ## Technical decisions
-- **Devices:** Sales Reps use phone browsers; Warehouse uses a PC/tablet with a USB or
+- **Devices:** Sales Reps use phone browsers (the web app has a phone layout; the
+  native Android app is Milestone 3); Warehouse uses a PC/tablet with a USB or
   Bluetooth barcode scanner (keyboard-style input); admins use desktop Chrome.
 - **Hosting:** DigitalOcean Bangalore (BLR1): 2 app servers behind a load balancer,
   one managed PostgreSQL node (no standby) with daily backups + point-in-time restore,

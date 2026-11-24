@@ -1,9 +1,10 @@
 import { useState, type FormEvent } from 'react';
 import { api, fmtDate, fmtDateTime, money, num, qs, useLoad } from '../api';
-import { Empty, ErrorBox, Loading, Modal, NumberInput, Section, useAction, useCan } from '../components';
+import { Empty, ErrorBox, GroupSelect, Loading, Modal, NumberInput, Section, useAction, useCan } from '../components';
 
 export function Stock() {
   const [manufacturerId, setManufacturerId] = useState('');
+  const [group, setGroup] = useState('');
   const [q, setQ] = useState('');
   const [inStock, setInStock] = useState(true);
   const [skuId, setSkuId] = useState<number | null>(null);
@@ -13,7 +14,7 @@ export function Stock() {
 
   const { data: manufacturers } = useLoad(() => api('/manufacturers'), []);
   const { data: stock, loading, error } = useLoad(
-    () => api(`/stock${qs({ manufacturer_id: manufacturerId, q, in_stock: inStock })}`), [manufacturerId, q, inStock]);
+    () => api(`/stock${qs({ manufacturer_id: manufacturerId, item_group: group, q, in_stock: inStock })}`), [manufacturerId, group, q, inStock]);
 
   const findBarcode = async (e: FormEvent) => {
     e.preventDefault();
@@ -34,6 +35,7 @@ export function Stock() {
             <option value="">All manufacturers</option>
             {manufacturers?.map((m: any) => <option key={m.id} value={m.id}>{m.name}</option>)}
           </select>
+          <GroupSelect manufacturerId={manufacturerId} value={group} onChange={setGroup} />
           <input placeholder="Search item" value={q} onChange={(e) => setQ(e.target.value)} />
           <label className="row"><input type="checkbox" checked={inStock} onChange={(e) => setInStock(e.target.checked)} /> Only with stock</label>
           <span className="grow" />
@@ -44,14 +46,14 @@ export function Stock() {
           <div className="table-wrap">
             <table className="grid">
               <thead><tr>
-                <th>Company</th><th>Item</th><th>Unit</th><th className="n">MRP</th><th>Rates</th>
+                <th>Company</th><th>Group</th><th>Item</th><th>Unit</th><th className="n">MRP</th><th>Rates</th>
                 <th className="n">Physical</th><th className="n">Reserved</th><th className="n">Available</th>
                 <th className="n">Expired</th><th className="n">Inspection</th>
               </tr></thead>
               <tbody>
                 {stock.map((s: any) => (
                   <tr key={s.sku_id} className={'click' + (s.low_stock ? ' pending' : '')} onClick={() => setSkuId(s.sku_id)}>
-                    <td>{s.manufacturer}</td><td>{s.item}</td><td>{s.unit} ({s.content})</td><td className="n">{num(s.mrp)}</td>
+                    <td>{s.manufacturer}</td><td>{s.item_group}</td><td>{s.item}</td><td>{s.unit} ({s.content})</td><td className="n">{num(s.mrp)}</td>
                     <td>{s.rated ? <span className="tag ok">set</span> : <span className="tag warn">not set</span>}</td>
                     <td className="n">{num(s.physical_qty)}</td><td className="n">{num(s.reserved_qty)}</td>
                     <td className="n"><b>{num(s.available_qty)}</b>{s.low_stock && <span className="tag warn" style={{ marginLeft: 4 }}>low</span>}</td>

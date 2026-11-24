@@ -17,15 +17,13 @@ const userBody = z.object({
 
 type UserBody = z.infer<typeof userBody>;
 
-// Reps sign in by phone OTP (R39); everyone else needs a username and password.
+// Everyone, including sales reps, signs in with a username and password (R39).
 function validate(u: UserBody, isNew: boolean) {
   if (u.role === 'EMPLOYEE' && !u.is_sales_rep && !u.is_warehouse) {
     throw new HttpError(400, 'An employee must be a Sales Rep, Warehouse, or both');
   }
-  const repOnly = u.role === 'EMPLOYEE' && u.is_sales_rep && !u.is_warehouse;
-  if (u.is_sales_rep && !u.phone) throw new HttpError(400, 'Sales reps need a 10-digit phone number for OTP login');
-  if (!repOnly && !u.username) throw new HttpError(400, 'Username is required');
-  if (!repOnly && isNew && !u.password) throw new HttpError(400, 'Password is required (at least 6 characters)');
+  if (!u.username) throw new HttpError(400, 'Username is required');
+  if (isNew && !u.password) throw new HttpError(400, 'Password is required (at least 6 characters)');
 }
 
 export async function userRoutes(app: FastifyInstance) {

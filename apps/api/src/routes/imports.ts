@@ -8,7 +8,7 @@ import { rateOrderError } from './items.js';
 
 /** Column templates shown in the UI; the first row of an import must contain these headers. */
 export const TEMPLATES = {
-  stores: ['district', 'area', 'name', 'address', 'place', 'pin', 'mobile', 'gstin', 'rate_tier', 'distance'],
+  stores: ['district', 'area', 'name', 'address', 'pin', 'mobile', 'gstin', 'rate_tier', 'distance'],
   items: ['manufacturer', 'item', 'unit', 'content', 'group', 'min_stock', 'mrp', 'r1', 'r2', 'r3'],
   'opening-stock': ['manufacturer', 'item', 'mrp', 'expiry', 'qty', 'cost_per_box'],
 } as const;
@@ -66,9 +66,9 @@ async function importStores(c: pg.PoolClient, data: Row[], errors: RowErrors) {
     const exists = await one(c, 'SELECT id FROM store WHERE area_id = $1 AND name = $2', [area.id, up(r.name)]);
     if (exists) { skipped++; continue; }
     await c.query(
-      `INSERT INTO store (name, address, place, pin, district_id, area_id, mobile, gstin, rate_tier, distance)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
-      [up(r.name), (r.address ?? '').trim(), up(r.place ?? ''), (r.pin ?? '').trim(), districtId, area.id,
+      `INSERT INTO store (name, address, pin, district_id, area_id, mobile, gstin, rate_tier, distance)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+      [up(r.name), (r.address ?? '').trim(), (r.pin ?? '').trim(), districtId, area.id,
        (r.mobile ?? '').trim(), up(r.gstin ?? ''), tier, distance]);
     created++;
   }
@@ -94,7 +94,7 @@ async function importItems(c: pg.PoolClient, data: Row[], errors: RowErrors, use
     const item = await one(c,
       `INSERT INTO item (manufacturer_id, name, unit, content, item_group, min_stock) VALUES ($1, $2, $3, $4, $5, $6)
        ON CONFLICT (manufacturer_id, name) DO UPDATE
-         SET unit = EXCLUDED.unit, content = EXCLUDED.content, item_group = EXCLUDED.item_group, min_stock = EXCLUDED.min_stock
+         SET unit = EXCLUDED.unit, content = EXCLUDED.content, item_group = coalesce(nullif(EXCLUDED.item_group, ''), item.item_group), min_stock = EXCLUDED.min_stock
        RETURNING id, (xmax = 0) AS inserted`,
       [mId, r.item.trim(), up(r.unit || 'BOX'), up(r.content ?? ''), (r.group ?? '').trim(), minStock]);
     if (item.inserted) items++;

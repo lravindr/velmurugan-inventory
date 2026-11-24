@@ -27,6 +27,8 @@ export async function dashboardRoutes(app: FastifyInstance) {
              (SELECT count(*) FROM inspection_item WHERE status = 'PENDING')::int AS inspection_pending,
              (SELECT count(*) FROM sku s JOIN sku_stock st ON st.sku_id = s.id
                WHERE s.r1 IS NULL AND st.physical_qty > 0)::int AS unrated_in_stock,
+             (SELECT count(*) FROM rate_request WHERE status = 'PENDING')::int AS rate_requests_pending,
+             (SELECT count(*) FROM credit_note WHERE status = 'RECORDED')::int AS returns_to_receive,
              (SELECT coalesce(sum(physical_qty), 0) FROM sku_stock)::int AS total_boxes,
              (SELECT count(*) FROM sku_stock WHERE physical_qty > 0)::int AS skus_in_stock`);
     const value = can(req, 'cost.view')

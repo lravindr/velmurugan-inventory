@@ -4,11 +4,28 @@ import JsBarcode from 'jsbarcode';
 import { api, fmtDate, num, useLoad } from '../api';
 import { Loading, Section } from '../components';
 
-/** One label per box (R29). Printed from Chrome; label size set for 50 × 30 mm stock. */
+type Paper = 'roll' | 'a4';
+const PAPER_KEY = 'label-paper';
+const readPaper = (): Paper => { try { return localStorage.getItem(PAPER_KEY) === 'a4' ? 'a4' : 'roll'; } catch { return 'roll'; } };
+
+/**
+ * Page setup per paper. Roll: each label is its own 50 × 30 mm page with no margins, for a
+ * thermal label printer whose driver is set to that paper size. A4: labels flow in a grid on
+ * sticker sheets.
+ */
+const PRINT_CSS: Record<Paper, string> = {
+  roll: `@page { size: 50mm 30mm; margin: 0; }
+         @media print { .labels { display: block; } .label { margin: 0; break-after: page; page-break-after: always; } }`,
+  a4: `@page { size: A4; margin: 10mm; }`,
+};
+
+/** One label per box (R29), 50 × 30 mm, printed from Chrome on a label roll or A4 sticker sheets. */
 export function Labels() {
   const { id } = useParams();
   const { data: r, loading, error } = useLoad(() => api(`/receipts/${id}`), [id]);
   const [onePerBatch, setOnePerBatch] = useState(false);
+  const [paper, setPaperState] = useState<Paper>(readPaper);
+  const setPaper = (p: Paper) => { setPaperState(p); try { localStorage.setItem(PAPER_KEY, p); } catch { /* remembered for this visit only */ } };
   if (!r) return <Loading loading={loading} error={error} />;
 
   const labels = r.batches.flatMap((b: any) =>
@@ -21,11 +38,19 @@ export function Labels() {
           <div className="toolbar">
             <span>{r.manufacturer ?? 'Opening stock'} · {fmtDate(r.receipt_date)} · vehicle {r.vehicle_no} · <b>{labels.length}</b> labels</span>
             <label className="row"><input type="checkbox" checked={onePerBatch} onChange={(e) => setOnePerBatch(e.target.checked)} /> One label per batch (test print)</label>
+            <select value={paper} onChange={(e) => setPaper(e.target.value as Paper)}>
+              <option value="roll">Label printer roll · 50 × 30 mm, one per label</option>
+              <option value="a4">A4 sticker sheet · 50 × 30 mm labels</option>
+            </select>
             <span className="grow" />
             <button onClick={() => window.print()}>Print</button>
           </div>
+          <p className="muted" style={{ margin: 0 }}>{paper === 'roll'
+            ? 'In the print dialog choose the label printer, paper size 50 × 30 mm, margins "None", scale 100%.'
+            : 'In the print dialog choose your normal printer, A4, margins "Default", scale 100%.'}</p>
         </Section>
       </div>
+      <style>{PRINT_CSS[paper]}</style>
       <div className="labels">
         {labels.map((b: any) => <Label key={b.key} b={b} />)}
       </div>

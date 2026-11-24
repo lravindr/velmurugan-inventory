@@ -37,7 +37,6 @@ mode, configurable report builder, offline mode, rep commission calculation.
                        PostgreSQL 16 (managed)
                                   │
             daily jobs: expiry check, stale-order flags, alerts
-            external:   SMS provider (rep OTP)
 ```
 
 | Layer | Choice | Why |
@@ -47,7 +46,7 @@ mode, configurable report builder, offline mode, rep commission calculation.
 | Database | PostgreSQL 16, managed (India region), daily backups + point-in-time recovery | Transactions and row-level locking for reservations |
 | PDFs | Server-side HTML → PDF (A4 invoices, load sheets, reports) | One template system for all documents |
 | Labels | Server generates label print jobs per batch (Code 128 barcode) | Printer language confirmed once model is known (§10) |
-| Auth | Password (staff) and SMS OTP (reps); session cookie (httpOnly) | R39 |
+| Auth | Username + password for everyone; session cookie (httpOnly), Bearer token for the Android app | R39 (SMS OTP dropped) |
 | Repo | Monorepo: `apps/web`, `apps/api`, `packages/shared` (types, validation) | Shared types between UI and API |
 
 All dates and times are in IST. Financial year runs 1 April – 31 March.
@@ -115,11 +114,11 @@ erDiagram
 |---|---|---|
 | `district` | id, name, active | |
 | `area` | id, district_id, name, active | R0 |
-| `store` | id, name, address, place, pin, district_id, area_id, mobile, gstin?, rate_tier (1/2/3), distance (NEAR/FAR), active | district derived from area; kept for fast filtering |
+| `store` | id, name, address, pin, district_id, area_id, mobile, gstin?, rate_tier (1/2/3), distance (NEAR/FAR), active | district derived from area; kept for fast filtering |
 | `manufacturer` | id, name, active | |
 | `item` | id, manufacturer_id, name, unit ("BOX"), content ("12 JAR"), item_group?, min_stock?, active | min_stock drives the low-stock alert (R32) |
 | `sku` | id, item_id, mrp, r1?, r2?, r3?, rates_set_at?, rates_set_by? | unique (item_id, mrp). Orderable only when rates are set (R20) |
-| `app_user` | id, full_name, username?, phone?, password_hash?, role (SUPER_ADMIN / SALES_ADMIN / EMPLOYEE), is_sales_rep, is_warehouse, active | reps log in by phone OTP; others by username/password (R39). Deactivated, never deleted |
+| `app_user` | id, full_name, username?, phone?, password_hash?, role (SUPER_ADMIN / SALES_ADMIN / EMPLOYEE), is_sales_rep, is_warehouse, active | everyone logs in by username/password (R39). Deactivated, never deleted |
 | `setting` | key, value | company name/address/contact, invoice prefix "VA", near-expiry days (60), stale-order days (7) |
 
 ### 4.2 Receiving and stock
@@ -153,7 +152,7 @@ The stale flag is computed, not stored: an order is stale if it was submitted mo
 | `load` | id, load_no, date, district_id, vehicle_no, driver_name, status (PLANNING / LOADING / CLOSED / CANCELLED), created_by, closed_by, closed_at | one district per load; several loads per district per day allowed (R4a, R15) |
 | `load_line` | id, load_id, order_line_id, planned_qty | partial unique index: an order line can be on only one *open* load (R12a) |
 | `load_scan` | id, load_line_id, batch_id, qty, scanned_by, scanned_at | one row per scan (normally 1 box) |
-| `invoice` | id, invoice_no, fy, date, load_id, store_id, store snapshot (name, address, place), vehicle_no, driver_name, total, created_by | locked after creation (R36) |
+| `invoice` | id, invoice_no, fy, date, load_id, store_id, store snapshot (name, address, area), vehicle_no, driver_name, total, created_by | locked after creation (R36) |
 | `invoice_order` | invoice_id, order_id | which orders an invoice covers (combined or separate, R17) |
 | `invoice_line` | id, invoice_id, order_line_id, sku_id, qty, rate, amount | |
 | `invoice_line_batch` | invoice_line_id, batch_id, qty | traceability for returns |
@@ -251,7 +250,7 @@ Admins are notified in-app.
 ### 6.1 Rep phone screens
 | Screen | Purpose |
 |---|---|
-| Login | Phone number → OTP |
+| Login | Username + password |
 | Stores | Search; filter district → area; view details (read-only, R41) |
 | New order | Store → manufacturer grid → item grid → MRP/qty dialog (available + rate shown) → draft review → Submit; shows short lines on rejection |
 | My orders | Own drafts and submitted orders; status, reserved vs invoiced; edit/cancel while not on a load; auto-reduction notices |
@@ -304,8 +303,8 @@ Admins are notified in-app.
 | # | Milestone | Delivers | Usable outcome | Needs from client before start |
 |---|---|---|---|---|
 | **1** | **Inventory foundation** | Project setup, cloud environments, CI, DB migrations, audit log · Password login, users & roles, settings · Districts/areas, stores, manufacturers, items, SKUs, Rate Update · CSV import (masters + opening stock) · Receiving, batches, barcode labels · Stock views (physical / reserved / available), batch ledger · Adjustments, expiry job, inspection queue (write-off/restore) · Stock alerts (near-expiry, low stock) | Warehouse stock is live and accurate in the new system; old data imported | Cloud account · label printer model · CSV exports of old data · company details for documents |
-| **2** | **Orders, dispatch & invoicing** | Rep phone UI with SMS OTP login · Draft orders, all-or-nothing submit and reservation, edit/cancel, price lock · Auto-reduction, stale-order flags · District overview, load planning, load sheet · Warehouse scan screen, split lines, close load · A4 invoices with FY numbering | End to end: rep order → truck → invoice, against real stock | SMS provider + DLT sender-ID/template registration complete |
-| **3** | **Returns, reports & go-live** | Record/receive returns, credit notes with FY numbering, unknown-barcode handling · Fixed reports with CSV export (stock, orders, dispatch, sales, rep Near/Far) · Dashboard · Cutover, training, backup restore drill | Full stock cycle closed; production launch | Go-live date and cutover day agreed; staff available for training |
+| **2** | **Orders, dispatch & invoicing** | Rep phone UI (web, phone browser) · Draft orders, all-or-nothing submit and reservation, edit/cancel, price lock · Auto-reduction, stale-order flags · District overview, load planning, load sheet · Warehouse scan screen, split lines, close load · A4 invoices with FY numbering · Record/receive returns, credit notes with FY numbering, unknown-barcode handling (moved from M3) · Fixed reports with CSV export: stock, orders, dispatch, sales, rep Near/Far (moved from M3) | End to end: rep order → truck → invoice → return, against real stock, with reports | — |
+| **3** | **Android app & go-live** | Native Android app for reps and warehouse (moved from M2; started) · Dashboard · Cutover, training, backup restore drill | Production launch | Go-live date and cutover day agreed; staff available for training |
 
 Milestone 1 can be used on its own (receiving and stock tracking) while Milestone 2
 is built, which also lets the warehouse validate stock figures before orders depend on
@@ -326,7 +325,7 @@ barcode) → physical spot-check of top items → switch over next morning.
 | A3 | Auto-reduction scope | Applies to the remaining reserved qty of any submitted order, newest first, excluding lines on an open load |
 | A4 | Receipt per manufacturer | One receipt = one manufacturer + vehicle (as in the old Purchases screen) |
 | A5 | Label printer | Model "LP46TRIO" from old config; exact printer language (e.g. TSPL/ZPL/EPL) to be confirmed with the device |
-| A6 | SMS OTP | Provider (e.g. MSG91) and DLT sender-ID/template registration by the client before M3 |
+| A6 | SMS OTP | Dropped (Nov 2026): reps use username + password like everyone else |
 | A7 | Opening stock without our barcodes | Labels are printed for existing boxes during cutover |
 | A8 | Order / load / receipt numbers | Simple FY-based series like invoices (e.g. ORD/2026-27/00001); no legal requirement |
 | A9 | Invoice content | Company header from settings, store details, vehicle and driver, lines (item, MRP, qty, rate, amount), total. No tax lines |

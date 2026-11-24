@@ -15,21 +15,39 @@ export interface SessionUser {
 /** Capabilities from the role table in docs/business-rules.md. */
 export type Cap =
   | 'users.manage' | 'settings.manage' | 'import'
-  | 'items.view' | 'items.manage' | 'rates.view' | 'rates.manage'
+  | 'items.view' | 'items.manage' | 'rates.view' | 'rates.manage' // rates.manage: set rates directly and approve proposals
+  | 'rates.propose'    // propose rate changes for a Super Admin to approve (R11a)
   | 'stores.view' | 'stores.manage'
-  | 'stock.view' | 'stock.receive' | 'stock.adjust' | 'inspection.manage' | 'cost.view';
+  | 'stock.view' | 'stock.receive' | 'stock.adjust' | 'inspection.manage' | 'cost.view'
+  // Milestone 2
+  | 'orders.create'     // take orders (own orders only, unless orders.manage)
+  | 'orders.manage'     // see and change everyone's orders
+  | 'dispatch.plan'     // plan truck loads, close them, generate invoices
+  | 'dispatch.scan'     // scan boxes onto a truck
+  | 'invoices.view'
+  | 'returns.record'    // record a return against an invoice, cancel it before it arrives
+  | 'returns.receive'   // receive returned boxes (Good / Damaged-Expired), see returns
+  | 'reports.stock';    // stock reports (Super Admin, Sales Admin, Warehouse; not reps)
 
 const ALL_CAPS: Cap[] = ['users.manage', 'settings.manage', 'import', 'items.view', 'items.manage',
-  'rates.view', 'rates.manage', 'stores.view', 'stores.manage', 'stock.view', 'stock.receive',
-  'stock.adjust', 'inspection.manage', 'cost.view'];
+  'rates.view', 'rates.manage', 'rates.propose', 'stores.view', 'stores.manage', 'stock.view', 'stock.receive',
+  'stock.adjust', 'inspection.manage', 'cost.view',
+  'orders.create', 'orders.manage', 'dispatch.plan', 'dispatch.scan', 'invoices.view', 'returns.record', 'returns.receive', 'reports.stock'];
 
 export function capsFor(u: SessionUser): Cap[] {
   if (u.role === 'SUPER_ADMIN') return ALL_CAPS;
   const caps = new Set<Cap>(['items.view', 'stock.view', 'stores.view']);
   if (u.role === 'SALES_ADMIN') {
-    for (const c of ['stores.manage', 'rates.view', 'cost.view'] as Cap[]) caps.add(c);
+    for (const c of ['stores.manage', 'rates.view', 'rates.propose', 'cost.view', 'orders.create', 'orders.manage',
+                     'dispatch.plan', 'dispatch.scan', 'invoices.view', 'returns.record', 'returns.receive', 'reports.stock'] as Cap[]) caps.add(c);
   }
-  if (u.role === 'EMPLOYEE' && u.is_warehouse) caps.add('stock.receive');
+  if (u.role === 'EMPLOYEE' && u.is_warehouse) {
+    caps.add('stock.receive');
+    caps.add('dispatch.scan');
+    caps.add('returns.receive');
+    caps.add('reports.stock');
+  }
+  if (u.role === 'EMPLOYEE' && u.is_sales_rep) caps.add('orders.create');
   return [...caps];
 }
 

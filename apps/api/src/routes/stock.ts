@@ -3,6 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { HttpError, audit, notFound, one, pool, rows, tx } from '../db.js';
 import { can, requireCap } from '../auth.js';
+import { overReservedSkus, reconcileReservations } from '../orders.js';
 
 /** Writes a ledger row and moves the batch's cached balance by the same amount. */
 export async function moveStock(c: pg.PoolClient, m: {
@@ -35,22 +36,24 @@ export async function stockRoutes(app: FastifyInstance) {
     requireCap(req, 'stock.view');
     const q = z.object({
       manufacturer_id: z.coerce.number().int().optional(),
+      item_group: z.string().trim().optional(),
       q: z.string().trim().optional(),
       in_stock: z.coerce.boolean().optional(),
     }).parse(req.query);
     return rows(pool, `
       SELECT s.id AS sku_id, s.mrp, s.r1 IS NOT NULL AS rated, i.id AS item_id, i.name AS item, i.unit,
-             i.content, i.min_stock, m.name AS manufacturer,
+             i.content, i.item_group, i.min_stock, m.name AS manufacturer,
              st.physical_qty, st.reserved_qty, st.physical_qty - st.reserved_qty AS available_qty,
              st.expired_qty, st.inspection_qty,
              (i.min_stock IS NOT NULL AND st.physical_qty - st.reserved_qty < i.min_stock) AS low_stock
         FROM sku s JOIN sku_stock st ON st.sku_id = s.id
         JOIN item i ON i.id = s.item_id JOIN manufacturer m ON m.id = i.manufacturer_id
        WHERE ($1::int IS NULL OR i.manufacturer_id = $1)
-         AND ($2::text IS NULL OR i.name ILIKE '%' || $2 || '%')
+         AND ($2::text IS NULL OR i.name ILIKE '%' || $2 || '%' OR i.item_group ILIKE '%' || $2 || '%')
          AND ($3::boolean IS NOT TRUE OR st.physical_qty + st.expired_qty + st.inspection_qty > 0)
+         AND ($4::text IS NULL OR i.item_group = $4)
        ORDER BY m.name, i.name, s.mrp
-       LIMIT 5000`, [q.manufacturer_id ?? null, q.q || null, q.in_stock ?? null]);
+       LIMIT 5000`, [q.manufacturer_id ?? null, q.q || null, q.in_stock ?? null, q.item_group || null]);
   });
 
   app.get('/stock/skus/:id', async (req) => {
@@ -119,9 +122,12 @@ export async function stockRoutes(app: FastifyInstance) {
         [b.batch_id, b.qty_change, b.reason, b.note, req.user.id]);
       await moveStock(c, { batchId: b.batch_id, bucket: 'SELLABLE', qty: b.qty_change, reason: 'ADJUSTMENT',
         refType: 'adjustment', refId: adj.id, note: `${b.reason}${b.note ? ': ' + b.note : ''}`, userId: req.user.id });
-      // From Milestone 2, reservations above remaining stock are cut back here (R14).
       await audit(c, req.user.id, 'ADJUST', 'batch', b.batch_id, b);
-      return adj;
+      // Less stock than is reserved: cut the newest orders (R14).
+      const reduced = b.qty_change < 0
+        ? await reconcileReservations(c, [(await one(c, 'SELECT sku_id FROM batch WHERE id = $1', [b.batch_id])).sku_id], req.user.id)
+        : [];
+      return { ...adj, orders_reduced: reduced };
     });
   });
 
@@ -213,6 +219,13 @@ export async function stockRoutes(app: FastifyInstance) {
       await audit(c, req.user.id, 'WRITE_OFF', 'inspection_item', id);
       return { ok: true };
     });
+  });
+
+  // Runs nightly (see index.ts); also callable by a Super Admin. Batches that expired make
+  // physical stock drop, so reservations above it are cut (R31).
+  app.post('/jobs/reconcile', async (req) => {
+    requireCap(req, 'stock.adjust');
+    return tx(async (c) => ({ orders_reduced: await reconcileReservations(c, await overReservedSkus(c), req.user.id) }));
   });
 
   // Cached batch balances must equal the ledger sums.

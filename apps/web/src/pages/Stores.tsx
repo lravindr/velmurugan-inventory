@@ -36,7 +36,7 @@ export function Stores() {
       </Section>
 
       <Section title="Stores" actions={can('stores.manage') &&
-        <button className="small" onClick={() => setEditing({ name: '', address: '', place: '', pin: '', district_id: districtId ?? '',
+        <button className="small" onClick={() => setEditing({ name: '', address: '', pin: '', district_id: districtId ?? '',
           area_id: areaId ?? '', mobile: '', gstin: '', rate_tier: 1, distance: 'NEAR', active: true })}>+ New store</button>}>
         <div className="toolbar">
           <input placeholder="Search name, place or mobile" value={q} onChange={(e) => setQ(e.target.value)} style={{ width: 260 }} />
@@ -48,11 +48,11 @@ export function Stores() {
         {stores.data && (stores.data.length === 0 ? <Empty /> : (
           <div className="table-wrap">
             <table className="grid">
-              <thead><tr><th>Name</th><th>Place</th><th>Area</th><th>District</th><th>Mobile</th><th>GSTIN</th><th>Rate</th><th>Distance</th>{can('stores.manage') && <th />}</tr></thead>
+              <thead><tr><th>Name</th><th>Area</th><th>District</th><th>Mobile</th><th>GSTIN</th><th>Rate</th><th>Distance</th>{can('stores.manage') && <th />}</tr></thead>
               <tbody>
                 {stores.data.map((s: any) => (
                   <tr key={s.id} className={s.active ? '' : 'inactive'}>
-                    <td>{s.name}</td><td>{s.place}</td><td>{s.area}</td><td>{s.district}</td><td>{s.mobile}</td><td>{s.gstin}</td>
+                    <td>{s.name}</td><td>{s.area}</td><td>{s.district}</td><td>{s.mobile}</td><td>{s.gstin}</td>
                     <td>R{s.rate_tier}</td><td>{s.distance}</td>
                     {can('stores.manage') && <td><button className="small secondary" onClick={() => setEditing(s)}>Edit</button></td>}
                   </tr>
@@ -126,7 +126,7 @@ function StoreForm({ store, districts, onClose, onSaved }: { store: any; distric
   const areas = districts.find((d) => d.id === Number(f.district_id))?.areas ?? [];
   const set = (k: string) => (e: any) => setF({ ...f, [k]: e.target.value });
   const save = async () => {
-    const body = { name: f.name, address: f.address, place: f.place, pin: f.pin, area_id: Number(f.area_id), mobile: f.mobile,
+    const body = { name: f.name, address: f.address, pin: f.pin, area_id: Number(f.area_id), mobile: f.mobile,
       gstin: f.gstin, rate_tier: Number(f.rate_tier), distance: f.distance, active: f.active };
     const ok = await run(() => store.id ? api(`/stores/${store.id}`, { method: 'PUT', body }) : api('/stores', { body }));
     if (ok) onSaved();
@@ -150,7 +150,6 @@ function StoreForm({ store, districts, onClose, onSaved }: { store: any; distric
         </div>
         <label>Name</label><input value={f.name} onChange={set('name')} autoFocus />
         <label>Address</label><input value={f.address} onChange={set('address')} />
-        <label>Place</label><input value={f.place} onChange={set('place')} />
         <label>PIN</label><input value={f.pin} onChange={set('pin')} maxLength={6} inputMode="numeric" />
         <label>Mobile</label><input value={f.mobile} onChange={set('mobile')} />
         <label>GSTIN</label><input value={f.gstin} onChange={set('gstin')} placeholder="optional" />

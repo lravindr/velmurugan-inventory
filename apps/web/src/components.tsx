@@ -1,11 +1,13 @@
 import { createContext, useContext, useEffect, useState, type InputHTMLAttributes, type ReactNode } from 'react';
-import { ApiError } from './api';
+import { ApiError, api, qs, useLoad } from './api';
 
 export type Cap =
   | 'users.manage' | 'settings.manage' | 'import'
-  | 'items.view' | 'items.manage' | 'rates.view' | 'rates.manage'
+  | 'items.view' | 'items.manage' | 'rates.view' | 'rates.manage' | 'rates.propose'
   | 'stores.view' | 'stores.manage'
-  | 'stock.view' | 'stock.receive' | 'stock.adjust' | 'inspection.manage' | 'cost.view';
+  | 'stock.view' | 'stock.receive' | 'stock.adjust' | 'inspection.manage' | 'cost.view'
+  | 'orders.create' | 'orders.manage' | 'dispatch.plan' | 'dispatch.scan' | 'invoices.view'
+  | 'returns.record' | 'returns.receive' | 'reports.stock';
 
 export interface Me {
   user: { id: number; full_name: string; username: string; role: string; is_sales_rep: boolean; is_warehouse: boolean };
@@ -14,6 +16,19 @@ export interface Me {
 
 export const AuthContext = createContext<{ me: Me; logout: () => void }>(null!);
 export const useAuth = () => useContext(AuthContext);
+/** True on phone-width screens, where reps use the app (pages switch tables for cards). */
+export function useIsPhone() {
+  const query = '(max-width: 700px)';
+  const [phone, setPhone] = useState(() => window.matchMedia(query).matches);
+  useEffect(() => {
+    const m = window.matchMedia(query);
+    const onChange = () => setPhone(m.matches);
+    m.addEventListener('change', onChange);
+    return () => m.removeEventListener('change', onChange);
+  }, []);
+  return phone;
+}
+
 export const useCan = () => {
   const { me } = useAuth();
   return (cap: Cap) => me.caps.includes(cap);
@@ -96,6 +111,23 @@ export function NumberInput({ value, onChange, decimals = 0, className = 'num', 
         const v = e.target.value.replace(/[,\s₹]/g, '');
         if (pattern.test(v)) onChange(v);
       }} />
+  );
+}
+
+/** Item groups (e.g. "Double Egg") of one manufacturer, or of all; hidden when there are none. */
+export function GroupSelect({ manufacturerId, value, onChange }: {
+  manufacturerId: string | number | null; value: string; onChange: (v: string) => void;
+}) {
+  const { data } = useLoad(() => api(`/item-groups${qs({ manufacturer_id: manufacturerId })}`), [manufacturerId]);
+  const names = [...new Set<string>((data ?? []).map((g: any) => g.name))];
+  // A group from another manufacturer would match nothing, so drop it when the manufacturer changes.
+  useEffect(() => { if (data && value && !names.includes(value)) onChange(''); }, [data]);
+  if (names.length === 0) return null;
+  return (
+    <select value={value} onChange={(e) => onChange(e.target.value)}>
+      <option value="">All groups</option>
+      {names.map((n) => <option key={n} value={n}>{n}</option>)}
+    </select>
   );
 }
 

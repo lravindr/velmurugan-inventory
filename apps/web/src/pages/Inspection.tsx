@@ -4,7 +4,7 @@ import { Empty, ErrorBox, Loading, Modal, Section, WriteOffButton, useAction, us
 
 const STATUSES = [['PENDING', 'Pending'], ['RESTORED', 'Restored'], ['WRITTEN_OFF', 'Written off']] as const;
 
-/** Returned goods marked damaged/expired or with unknown barcodes (R16, R37). Returns arrive in Milestone 3. */
+/** Returned goods marked damaged/expired or with unknown barcodes (R16, R37). Filled by receiving returns. */
 export function Inspection() {
   const can = useCan();
   const [status, setStatus] = useState('PENDING');

@@ -64,7 +64,7 @@ describe('dashboard alerts', () => {
     assert.ok(low.some((s: any) => s.sku_id === skuId && s.available_qty === 49 && s.min_stock === 50));
 
     const item = (await t.get(`/items?manufacturer_id=${manufacturerId}`, t.adminToken)).body[0];
-    await t.put(`/items/${itemId}`, t.adminToken, { manufacturer_id: manufacturerId, name: item.name, min_stock: 50, active: false });
+    await t.put(`/items/${itemId}`, t.adminToken, { manufacturer_id: manufacturerId, name: item.name, item_group: item.item_group, min_stock: 50, active: false });
     low = (await t.get('/alerts', t.adminToken)).body.low_stock;
     assert.ok(!low.some((s: any) => s.sku_id === skuId), 'inactive items are not alerted');
   });

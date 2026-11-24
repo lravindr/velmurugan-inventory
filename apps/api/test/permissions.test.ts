@@ -25,11 +25,17 @@ const store = () => ({ name: 'Perm Store', area_id: areaId, rate_tier: 1, distan
 describe('role capabilities reported to the apps', () => {
   it('Sales Admin', async () => {
     const caps = (await t.get('/auth/me', salesAdmin.token)).body.caps.sort();
-    assert.deepEqual(caps, ['cost.view', 'items.view', 'rates.view', 'stock.view', 'stores.manage', 'stores.view']);
+    assert.deepEqual(caps, ['cost.view', 'dispatch.plan', 'dispatch.scan', 'invoices.view', 'items.view', 'orders.create',
+      'orders.manage', 'rates.propose', 'rates.view', 'reports.stock', 'returns.receive', 'returns.record', 'stock.view', 'stores.manage', 'stores.view']);
   });
   it('Warehouse employee', async () => {
     const caps = (await t.get('/auth/me', warehouse.token)).body.caps.sort();
-    assert.deepEqual(caps, ['items.view', 'stock.receive', 'stock.view', 'stores.view']);
+    assert.deepEqual(caps, ['dispatch.scan', 'items.view', 'reports.stock', 'returns.receive', 'stock.receive', 'stock.view', 'stores.view']);
+  });
+  it('Sales Rep', async () => {
+    const rep = await t.makeUser('REP');
+    const caps = (await t.get('/auth/me', rep.token)).body.caps.sort();
+    assert.deepEqual(caps, ['items.view', 'orders.create', 'stock.view', 'stores.view']);
   });
 });
 
@@ -39,8 +45,10 @@ describe('Super Admin only', () => {
     ['create users', (tok) => t.post('/users', tok, { full_name: 'X', username: 'x1', password: 'secret12', role: 'SALES_ADMIN' })],
     ['change settings', (tok) => t.put('/settings', tok, { company_name: 'HACKED' })],
     ['set rates', (tok) => t.put(`/skus/${fixture.skuId}/rates`, tok, { r1: 1, r2: 1, r3: 1 })],
+    ['approve rate changes', (tok) => t.post('/rate-requests/1/approve', tok, {})],
+    ['reject rate changes', (tok) => t.post('/rate-requests/1/reject', tok, { reason: 'no' })],
     ['create manufacturers', (tok) => t.post('/manufacturers', tok, { name: 'NOPE' })],
-    ['create items', (tok) => t.post('/items', tok, { manufacturer_id: fixture.manufacturerId, name: 'Nope' })],
+    ['create items', (tok) => t.post('/items', tok, { manufacturer_id: fixture.manufacturerId, name: 'Nope', item_group: 'Nope' })],
     ['create MRPs', (tok) => t.post('/skus', tok, { item_id: fixture.itemId, mrp: 999 })],
     ['adjust stock', (tok) => t.post('/adjustments', tok, { batch_id: fixture.batchId, qty_change: -1, reason: 'DAMAGED' })],
     ['write off expired stock', (tok) => t.post(`/expired/${fixture.batchId}/write-off`, tok)],

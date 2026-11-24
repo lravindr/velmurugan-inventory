@@ -8,7 +8,6 @@ const nameBody = z.object({ name: z.string().trim().min(1).transform((s) => s.to
 export const storeBody = z.object({
   name: z.string().trim().min(1).transform((s) => s.toUpperCase()),
   address: z.string().trim().default(''),
-  place: z.string().trim().default('').transform((s) => s.toUpperCase()),
   pin: z.string().trim().regex(/^(\d{6})?$/, 'must be 6 digits').default(''),
   area_id: z.number().int(),
   mobile: z.string().trim().default(''),
@@ -81,7 +80,7 @@ export async function storeRoutes(app: FastifyInstance) {
         FROM store s JOIN district d ON d.id = s.district_id JOIN area a ON a.id = s.area_id
        WHERE ($1::int IS NULL OR s.district_id = $1)
          AND ($2::int IS NULL OR s.area_id = $2)
-         AND ($3::text IS NULL OR s.name ILIKE '%' || $3 || '%' OR s.place ILIKE '%' || $3 || '%' OR s.mobile LIKE '%' || $3 || '%')
+         AND ($3::text IS NULL OR s.name ILIKE '%' || $3 || '%' OR a.name ILIKE '%' || $3 || '%' OR s.mobile LIKE '%' || $3 || '%')
          AND ($4 OR s.active)
        ORDER BY d.name, a.name, s.name
        LIMIT 2000`,
@@ -98,9 +97,9 @@ export async function storeRoutes(app: FastifyInstance) {
     requireCap(req, 'stores.manage');
     const s = storeBody.parse(req.body);
     const created = await one(pool,
-      `INSERT INTO store (name, address, place, pin, district_id, area_id, mobile, gstin, rate_tier, distance, active)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id`,
-      [s.name, s.address, s.place, s.pin, await districtOf(s.area_id), s.area_id, s.mobile, s.gstin,
+      `INSERT INTO store (name, address, pin, district_id, area_id, mobile, gstin, rate_tier, distance, active)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id`,
+      [s.name, s.address, s.pin, await districtOf(s.area_id), s.area_id, s.mobile, s.gstin,
        s.rate_tier, s.distance, s.active]);
     await audit(pool, req.user.id, 'CREATE', 'store', created.id, s);
     return created;
@@ -111,10 +110,10 @@ export async function storeRoutes(app: FastifyInstance) {
     const id = Number((req.params as any).id);
     const s = storeBody.parse(req.body);
     const updated = await one(pool,
-      `UPDATE store SET name = $2, address = $3, place = $4, pin = $5, district_id = $6, area_id = $7,
-              mobile = $8, gstin = $9, rate_tier = $10, distance = $11, active = $12
+      `UPDATE store SET name = $2, address = $3, pin = $4, district_id = $5, area_id = $6,
+              mobile = $7, gstin = $8, rate_tier = $9, distance = $10, active = $11
         WHERE id = $1 RETURNING id`,
-      [id, s.name, s.address, s.place, s.pin, await districtOf(s.area_id), s.area_id, s.mobile, s.gstin,
+      [id, s.name, s.address, s.pin, await districtOf(s.area_id), s.area_id, s.mobile, s.gstin,
        s.rate_tier, s.distance, s.active]);
     if (!updated) throw notFound('Store');
     await audit(pool, req.user.id, 'UPDATE', 'store', id, s);
