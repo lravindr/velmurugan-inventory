@@ -6,8 +6,8 @@
    (1/2/3 → which of R1/R2/R3 it is billed at) and **distance** (Near/Far, used in rep
    reports). Districts and their areas are maintained as lists; every store belongs to
    exactly one district and one area. Orders, loads and reports filter by district → area.
-   No GPS/map location. Managed by Super Admin and Admin; reps can only view
-   (confirmed — reps cannot add stores).
+   No GPS/map location. Managed by Super Admin and Admin; reps can view and add new ones (R41)
+   (product owner, Dec 2026).
 
 ## Stock & reservation
 1. **No over-ordering.** An order line can only be accepted if the quantity is available
@@ -62,7 +62,7 @@
       Near expiry and write-offs; the commission report.
     - **Admin:** Dashboard; everyone's orders; stores and areas; price proposals (Rate
       Update, R11a); **item grouping**; invoices; reports (sales, stock, cost and margin).
-    - **Sales Rep** (sometimes called "Sales Admin"): talks to customers and takes orders;
+    - **Sales Rep** (sometimes called "Sales Admin"): talks to customers, takes orders and adds new stores (R41);
       sees only their own orders. No Dashboard, Rate Update, Invoices or Reports — they
       start on Orders. Their Stock page lists only what they can order now: free boxes of
       rated, active items (company, group, item, unit, MRP, available). Paid commission on volume — worked out outside the system from the
@@ -129,7 +129,7 @@
 | Rate Update (R1/R2/R3) | ✓ | view, propose (R11a) | | | |
 | Approve price proposals and receipts | ✓ | | | | |
 | Near expiry and expired write-offs (dashboard) | ✓ | | | | |
-| Stores, areas, districts | ✓ | ✓ | | | |
+| Stores, areas, districts | ✓ | ✓ | add (stores at R1) | | |
 | Receive stock (with cost; waits for approval) | ✓ | | | ✓ | |
 | Dashboard | ✓ | ✓ | | | ✓ |
 | View available stock (Stock screen) | ✓ | ✓ | ✓ | | ✓ |
@@ -250,7 +250,10 @@ All cells confirmed by the product owner (Dec 2026).
 39. **Login:** everyone, Sales Reps included, logs in with username + password. No SMS
     OTP (dropped by the product owner, Nov 2026). Leavers are deactivated, never deleted.
 40. **Online only.** Reps need mobile signal; no offline drafts.
-41. **Only admins add stores.** Reps cannot create stores (see rule 0).
+41. **Admins and Sales Reps add stores** (product owner, Dec 2026). A rep can add a new store,
+    with a new district and/or area for it if they aren't listed. A rep's new store pays **R1**
+    (the full rate); only an Admin can change its tier, edit or archive it, or rename and
+    retire districts and areas.
 41a. **Archiving a store** (Admin, from the store's Edit form): reason *Store closed*, *Not
     ordering* or *Other* (with a note). Once archived, nobody sees the store in any view —
     store lists, order screens, orders, invoices, returns, dispatch or reports (report

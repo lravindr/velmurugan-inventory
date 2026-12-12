@@ -161,6 +161,27 @@ describe('districts, areas and stores', () => {
     assert.equal((await t.sql('SELECT active, archived_reason FROM store WHERE id = $1', [storeId]))[0].active, true);
   });
 
+  it('a Sales Rep adds stores (with a new district or area if needed) at R1; editing and archiving stay with Admins (R41)', async () => {
+    const rep = await t.makeUser('REP');
+    const area = await t.post('/areas', rep.token, { district_id: districtId, name: t.unique('NEW TOWN ') });
+    assert.equal(area.status, 200, JSON.stringify(area.body));
+    const made = await t.post('/stores', rep.token, { name: t.unique('Rep Shop '), area_id: area.body.id, rate_tier: 3, distance: 'FAR' });
+    assert.equal(made.status, 200, JSON.stringify(made.body));
+    const [st] = await t.sql('SELECT rate_tier, distance FROM store WHERE id = $1', [made.body.id]);
+    assert.deepEqual([st.rate_tier, st.distance], [1, 'FAR'], 'the rep cannot set a cheaper tier');
+    assert.equal((await t.put(`/stores/${made.body.id}`, rep.token, { name: 'X', area_id: area.body.id, rate_tier: 3, distance: 'FAR' })).status, 403);
+    assert.equal((await t.post(`/stores/${made.body.id}/archive`, rep.token, { reason: 'CLOSED' })).status, 403);
+    const district = await t.post('/districts', rep.token, { name: t.unique('NEW DISTRICT ') });
+    assert.equal(district.status, 200, 'a rep can add a district for a new store');
+    assert.equal((await t.put(`/districts/${district.body.id}`, rep.token, { name: 'RENAMED', active: true })).status, 403, 'but not rename one');
+    for (const kind of ['RECEIVING', 'DELIVERY'] as const) {
+      assert.equal((await t.post('/stores', (await t.makeUser(kind)).token, { name: 'X', area_id: area.body.id, rate_tier: 1, distance: 'NEAR' })).status, 403, kind);
+    }
+    const admin = await t.makeUser('ADMIN');
+    assert.equal((await t.put(`/stores/${made.body.id}`, admin.token, { name: 'Rep Shop fixed', area_id: area.body.id, rate_tier: 2, distance: 'FAR' })).status, 200,
+      'an Admin sets the tier');
+  });
+
   it('lets reps and Delivery Agents view stores; the Receiving Agent has no Stores screen', async () => {
     for (const kind of ['REP', 'DELIVERY'] as const) assert.equal((await t.get('/stores', (await t.makeUser(kind)).token)).status, 200, kind);
     assert.equal((await t.get('/stores', (await t.makeUser('RECEIVING')).token)).status, 403);
