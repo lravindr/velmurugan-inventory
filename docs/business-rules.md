@@ -72,7 +72,8 @@
       only their own receipts (waiting, posted, labels); no Dashboard, Stock, Stores,
       Invoices or Reports screens — they start on Receive.
     - **Delivery Agent:** plans the truck (district → stores), loads it by barcode from
-      the Delivery Note, closes it and prints the invoices (R4a, R7).
+      the Delivery Note, closes it and prints the invoices (R4a, R7). Only Dispatch and
+      Invoices: no Dashboard, Stock or Stores screens — they start on Dispatch.
 11. **Rates are Super Admin only.** Others can see rates but not
     change them directly.
 11a. **Price approvals.** An Admin can *propose* R1/R2/R3 for an item + MRP from
@@ -131,9 +132,9 @@
 | Near expiry and expired write-offs (dashboard) | ✓ | | | | |
 | Stores, areas, districts | ✓ | ✓ | add (stores at R1) | | |
 | Receive stock (with cost; waits for approval) | ✓ | | | ✓ | |
-| Dashboard | ✓ | ✓ | | | ✓ |
-| View available stock (Stock screen) | ✓ | ✓ | ✓ | | ✓ |
-| Stores screen (view) | ✓ | ✓ | ✓ | | ✓ |
+| Dashboard | ✓ | ✓ | | | |
+| View available stock (Stock screen) | ✓ | ✓ | ✓ | | |
+| Stores screen (view) | ✓ | ✓ | ✓ | | |
 | Create & submit orders | ✓ | ✓ | ✓ own | | |
 | Edit / discard draft orders (submitted orders are fixed) | ✓ | ✓ own | ✓ own | | |
 | Plan trucks, Delivery Note, scan, close & invoice | ✓ | | | | ✓ |

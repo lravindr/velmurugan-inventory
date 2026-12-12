@@ -182,9 +182,9 @@ describe('districts, areas and stores', () => {
       'an Admin sets the tier');
   });
 
-  it('lets reps and Delivery Agents view stores; the Receiving Agent has no Stores screen', async () => {
-    for (const kind of ['REP', 'DELIVERY'] as const) assert.equal((await t.get('/stores', (await t.makeUser(kind)).token)).status, 200, kind);
-    assert.equal((await t.get('/stores', (await t.makeUser('RECEIVING')).token)).status, 403);
+  it('lets reps view stores; the Receiving and Delivery Agents have no Stores screen', async () => {
+    assert.equal((await t.get('/stores', (await t.makeUser('REP')).token)).status, 200);
+    for (const kind of ['RECEIVING', 'DELIVERY'] as const) assert.equal((await t.get('/stores', (await t.makeUser(kind)).token)).status, 403, kind);
   });
 });
 

@@ -28,7 +28,7 @@ export type Cap =
   | 'returns.record'    // record a return against an invoice, cancel it before it arrives
   | 'returns.receive'   // receive returned boxes (Good / Damaged-Expired), see returns
   | 'reports.view'      // the Reports screen at all (Admin, Super Admin)
-  | 'dashboard.view'    // the Dashboard (Super Admin, Admin, Delivery Agent)
+  | 'dashboard.view'    // the Dashboard (Super Admin, Admin)
   | 'reports.stock'     // stock reports
   | 'reports.commission'; // sales-rep volume for commission (Super Admin)
 
@@ -52,9 +52,9 @@ const PERSONA_CAPS: Record<Exclude<Role, 'SUPER_ADMIN'>, Cap[]> = {
 
 export function capsFor(u: SessionUser): Cap[] {
   if (u.role === 'SUPER_ADMIN') return ALL_CAPS;
-  // The Receiving Agent has no Dashboard, Stores or Stock screens: they receive trucks and returns, nothing else.
-  // The Sales Rep has no Dashboard either; they start on Orders.
-  const base: Cap[] = u.role === 'RECEIVING_AGENT' ? ['items.view']
+  // The Receiving and Delivery Agents have no Dashboard, Stores or Stock screens: they receive trucks and returns, or
+  // load trucks, nothing else. The Sales Rep has no Dashboard either; they start on Orders.
+  const base: Cap[] = u.role === 'RECEIVING_AGENT' || u.role === 'DELIVERY_AGENT' ? ['items.view']
     : u.role === 'SALES_REP' ? ['items.view', 'stock.view', 'stores.view'] : ['items.view', 'stock.view', 'stores.view', 'dashboard.view'];
   return [...base, ...(PERSONA_CAPS[u.role] ?? [])];
 }
