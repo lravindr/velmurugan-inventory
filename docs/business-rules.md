@@ -6,8 +6,8 @@
    (1/2/3 → which of R1/R2/R3 it is billed at) and **distance** (Near/Far, used in rep
    reports). Districts and their areas are maintained as lists; every store belongs to
    exactly one district and one area. Orders, loads and reports filter by district → area.
-   No GPS/map location. Managed by Super Admin and Admin; reps can only view
-   (confirmed — reps cannot add stores).
+   No GPS/map location. Managed by Super Admin and Admin; reps can view and add new ones (R41)
+   (product owner, Dec 2026).
 
 ## Stock & reservation
 1. **No over-ordering.** An order line can only be accepted if the quantity is available
@@ -62,7 +62,7 @@
       Near expiry and write-offs; the commission report.
     - **Admin:** Dashboard; everyone's orders; stores and areas; price proposals (Rate
       Update, R11a); **item grouping**; invoices; reports (sales, stock, cost and margin).
-    - **Sales Rep** (sometimes called "Sales Admin"): talks to customers and takes orders;
+    - **Sales Rep** (sometimes called "Sales Admin"): talks to customers, takes orders and adds new stores (R41);
       sees only their own orders. No Dashboard, Rate Update, Invoices or Reports — they
       start on Orders. Their Stock page lists only what they can order now: free boxes of
       rated, active items (company, group, item, unit, MRP, available). Paid commission on volume — worked out outside the system from the
@@ -72,7 +72,10 @@
       only their own receipts (waiting, posted, labels); no Dashboard, Stock, Stores,
       Invoices or Reports screens — they start on Receive.
     - **Delivery Agent:** plans the truck (district → stores), loads it by barcode from
-      the Delivery Note, closes it and prints the invoices (R4a, R7).
+      the Delivery Note, closes it and prints the invoices (R4a, R7). Only Dispatch and
+      Invoices: no Dashboard, Stock or Stores screens — they start on Dispatch. They see
+      only their own trucks and those trucks' invoices (the district overview shows every
+      district's waiting orders, to plan from).
 11. **Rates are Super Admin only.** Others can see rates but not
     change them directly.
 11a. **Price approvals.** An Admin can *propose* R1/R2/R3 for an item + MRP from
@@ -129,11 +132,11 @@
 | Rate Update (R1/R2/R3) | ✓ | view, propose (R11a) | | | |
 | Approve price proposals and receipts | ✓ | | | | |
 | Near expiry and expired write-offs (dashboard) | ✓ | | | | |
-| Stores, areas, districts | ✓ | ✓ | | | |
+| Stores, areas, districts | ✓ | ✓ | add (stores at R1) | | |
 | Receive stock (with cost; waits for approval) | ✓ | | | ✓ | |
-| Dashboard | ✓ | ✓ | | | ✓ |
-| View available stock (Stock screen) | ✓ | ✓ | ✓ | | ✓ |
-| Stores screen (view) | ✓ | ✓ | ✓ | | ✓ |
+| Dashboard | ✓ | ✓ | | | |
+| View available stock (Stock screen) | ✓ | ✓ | ✓ | | |
+| Stores screen (view) | ✓ | ✓ | ✓ | | |
 | Create & submit orders | ✓ | ✓ | ✓ own | | |
 | Edit / discard draft orders (submitted orders are fixed) | ✓ | ✓ own | ✓ own | | |
 | Plan trucks, Delivery Note, scan, close & invoice | ✓ | | | | ✓ |
@@ -250,7 +253,10 @@ All cells confirmed by the product owner (Dec 2026).
 39. **Login:** everyone, Sales Reps included, logs in with username + password. No SMS
     OTP (dropped by the product owner, Nov 2026). Leavers are deactivated, never deleted.
 40. **Online only.** Reps need mobile signal; no offline drafts.
-41. **Only admins add stores.** Reps cannot create stores (see rule 0).
+41. **Admins and Sales Reps add stores** (product owner, Dec 2026). A rep can add a new store,
+    with a new district and/or area for it if they aren't listed. A rep's new store pays **R1**
+    (the full rate); only an Admin can change its tier, edit or archive it, or rename and
+    retire districts and areas.
 41a. **Archiving a store** (Admin, from the store's Edit form): reason *Store closed*, *Not
     ordering* or *Other* (with a note). Once archived, nobody sees the store in any view —
     store lists, order screens, orders, invoices, returns, dispatch or reports (report

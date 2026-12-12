@@ -41,10 +41,11 @@ describe('persona capabilities reported to the apps (one persona per user)', () 
     assert.equal((await t.get('/invoices?q=x', receiving.token)).status, 200);
   });
   it('Delivery Agent: plans, loads and closes trucks', async () => {
-    assert.deepEqual(await caps(delivery.token), [...BASE, 'dispatch.plan', 'dispatch.scan', 'invoices.view'].sort());
+    assert.deepEqual(await caps(delivery.token), ['dispatch.plan', 'dispatch.scan', 'invoices.view', 'items.view'].sort());
+    for (const path of ['/alerts', '/stock', '/stores']) assert.equal((await t.get(path, delivery.token)).status, 403, `no ${path}`);
   });
   it('Sales Rep: takes orders; no Dashboard', async () => {
-    assert.deepEqual(await caps(rep.token), ['items.view', 'orders.create', 'stock.view', 'stores.view'].sort());
+    assert.deepEqual(await caps(rep.token), ['items.view', 'orders.create', 'stock.view', 'stores.add', 'stores.view'].sort());
     assert.equal((await t.get('/alerts', rep.token)).status, 403);
   });
 });
@@ -87,10 +88,11 @@ describe('Super Admin only', () => {
 });
 
 describe('Admin', () => {
-  it('manages districts, areas and stores; the agents cannot', async () => {
+  it('manages districts, areas and stores; the agents cannot (reps only add stores)', async () => {
     assert.equal((await t.post('/stores', admin.token, store())).status, 200);
     assert.equal((await t.post('/districts', admin.token, { name: 'Salem' })).status, 200);
     for (const u of [receiving, delivery, rep]) {
+      if (u === rep) continue;   // reps add stores, areas and districts (R41)
       assert.equal((await t.post('/stores', u.token, store())).status, 403);
       assert.equal((await t.post('/districts', u.token, { name: 'Erode' })).status, 403);
     }
@@ -100,10 +102,10 @@ describe('Admin', () => {
     assert.equal((await t.get('/rates', admin.token)).status, 200);
     const asAdmin = await t.get(`/stock/skus/${fixture.skuId}`, admin.token);
     assert.equal(Number(asAdmin.body.batches[0].cost_per_box), 100);
-    assert.equal((await t.get(`/stock/skus/${fixture.skuId}`, receiving.token)).status, 403, 'no stock screens at all');
+    for (const u of [receiving, delivery]) assert.equal((await t.get(`/stock/skus/${fixture.skuId}`, u.token)).status, 403, 'no stock screens at all');
     for (const u of [receiving, delivery, rep]) {
       assert.equal((await t.get('/rates', u.token)).status, 403);
-      if (u !== receiving) assert.equal((await t.get(`/stock/skus/${fixture.skuId}`, u.token)).body.batches[0].cost_per_box, null);
+      if (u === rep) assert.equal((await t.get(`/stock/skus/${fixture.skuId}`, u.token)).body.batches[0].cost_per_box, null);
       const items = await t.get(`/items?manufacturer_id=${fixture.manufacturerId}`, u.token);
       assert.equal(items.body[0].skus[0].r1, null, 'rates hidden in the item list');
       assert.ok(!('stock_value' in (await t.get('/alerts', u.token)).body));

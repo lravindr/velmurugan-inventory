@@ -35,7 +35,7 @@ export function Stores() {
         </div>
       </Section>
 
-      <Section title="Stores" actions={can('stores.manage') &&
+      <Section title="Stores" actions={(can('stores.manage') || can('stores.add')) &&
         <button className="small" onClick={() => setEditing({ name: '', address: '', pin: '', district_id: districtId ?? '',
           area_id: areaId ?? '', mobile: '', gstin: '', rate_tier: 1, distance: 'NEAR' })}>+ New store</button>}>
         <div className="toolbar">
@@ -120,10 +120,13 @@ function NameForm({ n, onClose, onSaved }: { n: any; onClose: () => void; onSave
 }
 
 const NEW_AREA = 'new';
+const NEW_DISTRICT = 'new-district';
 
 function StoreForm({ store, districts, onClose, onSaved }: { store: any; districts: any[]; onClose: () => void; onSaved: () => void }) {
   const [f, setF] = useState({ ...store });
   const { busy, error, run } = useAction();
+  // A Sales Rep adds stores but doesn't set prices: a rep's new store pays R1 until an Admin changes it (R41).
+  const canTier = useCan()('stores.manage');
   // Archiving lives in Edit (R41a): rarely needed, and once archived the store disappears from every view.
   const [archiving, setArchiving] = useState(false);
   const [reason, setReason] = useState('CLOSED');
@@ -133,16 +136,25 @@ function StoreForm({ store, districts, onClose, onSaved }: { store: any; distric
   const areas = (districts.find((d) => d.id === Number(f.district_id))?.areas ?? [])
     .filter((a: any) => a.active || a.id === Number(store.area_id));
   // A district with no areas yet, or "+ New area…" chosen: type the area here instead.
+  // A district not listed yet can be typed too (+ New district); its area is then typed as well.
+  const [newDistrict, setNewDistrict] = useState<string | null>(null);
   const typingArea = !!f.district_id && (f.area_id === NEW_AREA || areas.length === 0);
   const [newArea, setNewArea] = useState('');
   const set = (k: string) => (e: any) => setF({ ...f, [k]: e.target.value });
   const save = async () => {
     const ok = await run(async () => {
+      // A new district first (if typed), then a new area in it (if typed), then the store.
+      let districtId = Number(f.district_id);
+      if (newDistrict !== null) {
+        const name = newDistrict.trim().toUpperCase();
+        const existing = districts.find((d: any) => d.name === name);
+        districtId = existing ? existing.id : (await api<any>('/districts', { body: { name } })).id;
+      }
       let areaId = Number(f.area_id);
       if (typingArea) {
         const name = newArea.trim().toUpperCase();
         const existing = areas.find((a: any) => a.name === name);
-        areaId = existing ? existing.id : (await api<any>('/areas', { body: { name, district_id: Number(f.district_id) } })).id;
+        areaId = existing ? existing.id : (await api<any>('/areas', { body: { name, district_id: districtId } })).id;
       }
       const body = { name: f.name, address: f.address, pin: f.pin, area_id: areaId, mobile: f.mobile,
         gstin: f.gstin, rate_tier: Number(f.rate_tier), distance: f.distance };
@@ -157,7 +169,7 @@ function StoreForm({ store, districts, onClose, onSaved }: { store: any; distric
         <button className="danger" disabled={busy || (reason === 'OTHER' && !note.trim())} onClick={archive}>Archive store</button>
       </> : <>
         {store.id && <button className="secondary" style={{ marginRight: 'auto' }} onClick={() => setArchiving(true)}>Archive…</button>}
-        <button className="secondary" onClick={onClose}>Cancel</button><button disabled={busy || !f.name || !(typingArea ? newArea.trim() : f.area_id)} onClick={save}>Save</button>
+        <button className="secondary" onClick={onClose}>Cancel</button><button disabled={busy || !f.name || (newDistrict !== null && !newDistrict.trim()) || !(typingArea ? newArea.trim() : f.area_id)} onClick={save}>Save</button>
       </>}>
       <ErrorBox error={error} />
       {archiving ? (
@@ -176,10 +188,21 @@ function StoreForm({ store, districts, onClose, onSaved }: { store: any; distric
       <div className="form">
         <label>District</label>
         <div className="row">
-          <select value={f.district_id} onChange={(e) => setF({ ...f, district_id: e.target.value, area_id: '' })}>
-            <option value="">Choose…</option>
-            {districts.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
-          </select>
+          {newDistrict !== null ? (
+            <span className="row">
+              <input value={newDistrict} onChange={(e) => setNewDistrict(e.target.value.toUpperCase())} placeholder="New district name" autoFocus />
+              <span className="tag warn">new</span>
+              <button className="small link" onClick={() => { setNewDistrict(null); setF({ ...f, district_id: '', area_id: '' }); }}>pick existing</button>
+            </span>
+          ) : (
+            <span className="row">
+              <select value={f.district_id} onChange={(e) => setF({ ...f, district_id: e.target.value, area_id: '' })}>
+                <option value="">Choose…</option>
+                {districts.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+              </select>
+              {!store.id && <button className="small secondary" onClick={() => { setNewDistrict(''); setF({ ...f, district_id: NEW_DISTRICT, area_id: '' }); }}>+ New district</button>}
+            </span>
+          )}
           <label>Area</label>
           {typingArea ? (
             <>
@@ -202,9 +225,9 @@ function StoreForm({ store, districts, onClose, onSaved }: { store: any; distric
         <label>GSTIN</label><input value={f.gstin} onChange={set('gstin')} placeholder="optional" />
         <label>Rate tier</label>
         <div className="row">
-          <select value={f.rate_tier} onChange={set('rate_tier')}>
+          {canTier ? <select value={f.rate_tier} onChange={set('rate_tier')}>
             <option value={1}>R1</option><option value={2}>R2</option><option value={3}>R3</option>
-          </select>
+          </select> : <span className="muted"><b>R1</b> · an Admin can change it</span>}
           <label>Distance</label>
           <select value={f.distance} onChange={set('distance')}><option>NEAR</option><option>FAR</option></select>
         </div>

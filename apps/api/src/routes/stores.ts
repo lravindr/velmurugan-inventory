@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { HttpError, audit, notFound, one, pool, rows, tx } from '../db.js';
-import { requireCap } from '../auth.js';
+import { can, requireCap } from '../auth.js';
 
 const nameBody = z.object({ name: z.string().trim().min(1).transform((s) => s.toUpperCase()), active: z.boolean().default(true) });
 
@@ -29,8 +29,9 @@ export async function storeRoutes(app: FastifyInstance) {
        GROUP BY d.id ORDER BY d.name`);
   });
 
+  // A rep adding a store in a district that isn't listed can add the district too (R41).
   app.post('/districts', async (req) => {
-    requireCap(req, 'stores.manage');
+    requireCap(req, 'stores.manage', 'stores.add');
     const b = nameBody.parse(req.body);
     const d = await one(pool, 'INSERT INTO district (name, active) VALUES ($1, $2) RETURNING id', [b.name, b.active]);
     await audit(pool, req.user.id, 'CREATE', 'district', d.id, b);
@@ -47,8 +48,9 @@ export async function storeRoutes(app: FastifyInstance) {
     return d;
   });
 
+  // A rep adding a store can add its area too, if it isn't listed yet (R41).
   app.post('/areas', async (req) => {
-    requireCap(req, 'stores.manage');
+    requireCap(req, 'stores.manage', 'stores.add');
     const b = nameBody.extend({ district_id: z.number().int() }).parse(req.body);
     const a = await one(pool, 'INSERT INTO area (district_id, name, active) VALUES ($1, $2, $3) RETURNING id',
       [b.district_id, b.name, b.active]);
@@ -91,9 +93,11 @@ export async function storeRoutes(app: FastifyInstance) {
     return a.district_id;
   }
 
+  // Admins and Sales Reps add stores (R41). A rep's new store pays R1, the full rate: only an Admin can lower its tier.
   app.post('/stores', async (req) => {
-    requireCap(req, 'stores.manage');
+    requireCap(req, 'stores.manage', 'stores.add');
     const s = storeBody.parse(req.body);
+    if (!can(req, 'stores.manage')) s.rate_tier = 1;
     const created = await one(pool,
       `INSERT INTO store (name, address, pin, district_id, area_id, mobile, gstin, rate_tier, distance)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,

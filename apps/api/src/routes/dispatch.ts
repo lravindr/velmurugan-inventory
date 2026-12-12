@@ -1,5 +1,5 @@
 import type pg from 'pg';
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { HttpError, audit, financialYear, nextNumber, notFound, one, pool, rows, todayIst, tx } from '../db.js';
 import { requireCap } from '../auth.js';
@@ -9,6 +9,15 @@ import { moveStock } from './stock.js';
 /** Open quantity of a line not yet planned on any open load. */
 const PLANNABLE = `(l.qty_ordered - l.qty_invoiced - l.qty_cancelled
   - coalesce((SELECT sum(ll.planned_qty) FROM load_line ll WHERE ll.order_line_id = l.id AND ll.load_open), 0))`;
+
+/** A Delivery Agent sees and works only on the trucks they created; the Super Admin sees all. */
+const loadOwner = (req: FastifyRequest) => (req.user.role === 'DELIVERY_AGENT' ? req.user.id : null);
+async function ownLoad(req: FastifyRequest, loadId: number) {
+  const owner = loadOwner(req);
+  if (owner === null) return;
+  const load = await one(pool, 'SELECT created_by FROM load WHERE id = $1', [loadId]);
+  if (!load || load.created_by !== owner) throw notFound('Load');
+}
 
 async function lockOpenLoad(c: pg.PoolClient, loadId: number) {
   const load = await one(c, 'SELECT * FROM load WHERE id = $1 FOR UPDATE', [loadId]);
@@ -85,7 +94,8 @@ export async function dispatchRoutes(app: FastifyInstance) {
              (SELECT count(*) FROM invoice WHERE load_id = ld.id)::int AS invoices
         FROM load ld JOIN district d ON d.id = ld.district_id JOIN app_user u ON u.id = ld.created_by
        WHERE ($1::text IS NULL OR ld.status = $1) AND ($2::date IS NULL OR ld.load_date = $2)
-       ORDER BY ld.id DESC LIMIT 300`, [q.status ?? null, q.date || null]);
+         AND ($3::int IS NULL OR ld.created_by = $3)
+       ORDER BY ld.id DESC LIMIT 300`, [q.status ?? null, q.date || null, loadOwner(req)]);
   });
 
   app.post('/loads', async (req) => {
@@ -112,6 +122,7 @@ export async function dispatchRoutes(app: FastifyInstance) {
   app.get('/loads/:id', async (req) => {
     requireCap(req, 'dispatch.scan');
     const id = Number((req.params as any).id);
+    await ownLoad(req, id);
     const load = await one(pool, `
       SELECT ld.*, d.name AS district, u.full_name AS created_by_name
         FROM load ld JOIN district d ON d.id = ld.district_id JOIN app_user u ON u.id = ld.created_by WHERE ld.id = $1`, [id]);
@@ -137,6 +148,7 @@ export async function dispatchRoutes(app: FastifyInstance) {
   app.get('/loads/:id/delivery-note', async (req) => {
     requireCap(req, 'dispatch.scan');
     const id = Number((req.params as any).id);
+    await ownLoad(req, id);
     const load = await one(pool, `SELECT ld.*, d.name AS district FROM load ld JOIN district d ON d.id = ld.district_id WHERE ld.id = $1`, [id]);
     if (!load) throw notFound('Load');
     const lines = await loadLines(pool, id);
@@ -164,6 +176,7 @@ export async function dispatchRoutes(app: FastifyInstance) {
   app.get('/loads/:id/candidates', async (req) => {
     requireCap(req, 'dispatch.plan');
     const id = Number((req.params as any).id);
+    await ownLoad(req, id);
     const load = await one(pool, 'SELECT district_id FROM load WHERE id = $1', [id]);
     if (!load) throw notFound('Load');
     return rows(pool, `
@@ -180,6 +193,7 @@ export async function dispatchRoutes(app: FastifyInstance) {
   app.post('/loads/:id/orders', async (req) => {
     requireCap(req, 'dispatch.plan');
     const id = Number((req.params as any).id);
+    await ownLoad(req, id);
     const { order_ids } = z.object({ order_ids: z.array(z.number().int()).min(1) }).parse(req.body);
     return tx(async (c) => {
       const load = await lockOpenLoad(c, id);
@@ -208,6 +222,7 @@ export async function dispatchRoutes(app: FastifyInstance) {
   app.put('/loads/:id/lines/:lineId', async (req) => {
     requireCap(req, 'dispatch.plan');
     const id = Number((req.params as any).id);
+    await ownLoad(req, id);
     const lineId = Number((req.params as any).lineId);
     const { planned_qty } = z.object({ planned_qty: z.number().int().min(0) }).parse(req.body);
     return tx(async (c) => {
@@ -234,6 +249,7 @@ export async function dispatchRoutes(app: FastifyInstance) {
   app.delete('/loads/:id/orders/:orderId', async (req) => {
     requireCap(req, 'dispatch.plan');
     const id = Number((req.params as any).id);
+    await ownLoad(req, id);
     const orderId = Number((req.params as any).orderId);
     return tx(async (c) => {
       await lockOpenLoad(c, id);
@@ -256,6 +272,7 @@ export async function dispatchRoutes(app: FastifyInstance) {
   app.post('/loads/:id/scan', async (req) => {
     requireCap(req, 'dispatch.scan');
     const id = Number((req.params as any).id);
+    await ownLoad(req, id);
     // One scan is one box (R29a): its own label code, e.g. 1000123-07. A box can be on only one truck, once.
     const b = z.object({ barcode: z.string().trim().min(1) }).parse(req.body);
     return tx(async (c) => {
@@ -295,6 +312,7 @@ export async function dispatchRoutes(app: FastifyInstance) {
   app.delete('/loads/:id/scans/:scanId', async (req) => {
     requireCap(req, 'dispatch.scan');
     const id = Number((req.params as any).id);
+    await ownLoad(req, id);
     const scanId = Number((req.params as any).scanId);
     return tx(async (c) => {
       await lockOpenLoad(c, id);
@@ -308,6 +326,7 @@ export async function dispatchRoutes(app: FastifyInstance) {
   app.post('/loads/:id/cancel', async (req) => {
     requireCap(req, 'dispatch.plan');
     const id = Number((req.params as any).id);
+    await ownLoad(req, id);
     return tx(async (c) => {
       await lockOpenLoad(c, id);
       // Nothing has left the warehouse yet, so scans are simply discarded (boxes back on the shelf) and reservations stay.
@@ -329,6 +348,7 @@ export async function dispatchRoutes(app: FastifyInstance) {
   app.post('/loads/:id/close', async (req) => {
     requireCap(req, 'dispatch.plan');
     const id = Number((req.params as any).id);
+    await ownLoad(req, id);
     const { separate } = z.object({ separate: z.array(z.number().int()).default([]) }).parse(req.body ?? {});
     return tx(async (c) => {
       const load = await lockOpenLoad(c, id);
