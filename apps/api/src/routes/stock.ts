@@ -77,9 +77,11 @@ export async function stockRoutes(app: FastifyInstance) {
   app.get('/batches/lookup', async (req) => {
     requireCap(req, 'stock.view', 'returns.receive');   // also when scanning returned boxes
     const { barcode } = z.object({ barcode: z.string().trim().min(1) }).parse(req.query);
-    const b = await one(pool, `SELECT ${BATCH_COLUMNS} ${BATCH_JOINS} WHERE b.barcode = $1`, [barcode]);
+    // A box label (1000123-07) finds its batch, plus the box itself; a batch number finds the batch.
+    const box = await one(pool, 'SELECT batch_id, code, seq, status FROM box WHERE code = $1', [barcode]);
+    const b = await one(pool, `SELECT ${BATCH_COLUMNS} ${BATCH_JOINS} WHERE ${box ? 'b.id = $1' : 'b.barcode = $1'}`, [box ? box.batch_id : barcode]);
     if (!b) throw notFound(`Barcode ${barcode}`);
-    return b;
+    return { ...b, box: box ? { code: box.code, seq: box.seq, status: box.status } : null };
   });
 
   app.get('/batches/:id/ledger', async (req) => {
@@ -131,6 +133,7 @@ export async function stockRoutes(app: FastifyInstance) {
       if (b.sellable_qty === 0) throw new HttpError(400, 'Nothing left to write off');
       await moveStock(c, { batchId, bucket: 'SELLABLE', qty: -b.sellable_qty, reason: 'WRITE_OFF',
         note: 'Expired stock written off', userId: req.user.id });
+      await c.query("UPDATE box SET status = 'WRITTEN_OFF' WHERE batch_id = $1 AND status = 'IN_STOCK'", [batchId]);
       await audit(c, req.user.id, 'WRITE_OFF_EXPIRED', 'batch', batchId, { qty: b.sellable_qty });
       return { written_off: b.sellable_qty };
     });

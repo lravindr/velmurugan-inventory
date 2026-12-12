@@ -119,7 +119,6 @@ export function Load() {
 /** Text box that a USB/Bluetooth scanner types into (it sends the barcode followed by Enter). */
 function Scanner({ loadId, onScanned }: { loadId: number; onScanned: () => void }) {
   const [code, setCode] = useState('');
-  const [qty, setQty] = useState('1');
   const [last, setLast] = useState<{ ok: boolean; text: string } | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const busy = useRef(false);
@@ -131,11 +130,11 @@ function Scanner({ loadId, onScanned }: { loadId: number; onScanned: () => void 
     busy.current = true;
     setCode('');
     try {
-      const r = await api(`/loads/${loadId}/scan`, { body: { barcode, qty: Number(qty) || 1 } });
+      // One scan is one box (R29a): the box's own label code, e.g. 1000123-07.
+      const r = await api(`/loads/${loadId}/scan`, { body: { barcode } });
       beep(true);
-      setLast({ ok: true, text: `✓ ${r.item} (MRP ${num(r.mrp)}) → ${r.given.map((g: any) => `${g.store} ×${num(g.qty)}`).join(', ')} · ${num(r.scanned)}/${num(r.planned)} of this item`
+      setLast({ ok: true, text: `✓ Box ${r.box} · ${r.item} (MRP ${num(r.mrp)}) → ${r.given.map((g: any) => g.store).join(', ')} · ${num(r.scanned)}/${num(r.planned)} of this item`
         + (r.swapped_for ? ` · swapped for ${r.swapped_for} (older box on the delivery note)` : '') });
-      setQty('1');
       onScanned();
     } catch (err: any) {
       beep(false);
@@ -151,7 +150,6 @@ function Scanner({ loadId, onScanned }: { loadId: number; onScanned: () => void 
       <form onSubmit={submit} className="toolbar" style={{ marginBottom: 6 }}>
         <input ref={input} value={code} onChange={(e) => setCode(e.target.value)} placeholder="Scan a box label…" autoFocus
           style={{ fontSize: 20, width: 320 }} />
-        <label className="row">Boxes <NumberInput value={qty} onChange={setQty} style={{ width: 60 }} /></label>
         <button type="submit" disabled={!code.trim()}>Add</button>
       </form>
       {last && <div className={last.ok ? 'notice' : 'error'} style={{ fontSize: 16, marginBottom: 0 }}>{last.text}</div>}

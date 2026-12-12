@@ -26,14 +26,14 @@ async function invoiced(qty = 6) {
   const o = await t.placeOrder(rep.token, storeId, [{ sku_id: f.skuId, qty }]);
   const load = (await t.post('/loads', del.token, { district_id: districtId, vehicle_no: 'tn29ab1234', driver_name: 'Murugan' })).body.id;
   await t.post(`/loads/${load}/orders`, del.token, { order_ids: [o.orderId] });
-  await t.post(`/loads/${load}/scan`, del.token, { barcode: f.barcode, qty });
+  await t.scanBoxes(load, del.token, f.barcode, qty);
   const inv = (await t.post(`/loads/${load}/close`, del.token)).body.invoices[0];
   const v = (await t.get(`/invoices/${inv.id}`, admin.token)).body;
   return { f, v, line: v.lines[0] };
 }
 const record = (invoiceId: number, lines: { invoice_line_id: number; qty: number }[], token = admin.token) =>
   t.post('/credit-notes', token, { invoice_id: invoiceId, lines });
-const receive = (cnId: number, entries: any[], token = wh.token) => t.post(`/credit-notes/${cnId}/receive`, token, { entries });
+const receive = async (cnId: number, entries: any[], token = wh.token) => t.post(`/credit-notes/${cnId}/receive`, token, { entries: await t.boxEntries(entries) });
 const lineOf = async (cnId: number) => (await t.get(`/credit-notes/${cnId}`, admin.token)).body.lines[0];
 
 describe('recording a return (Receiving Agent)', () => {
@@ -95,7 +95,7 @@ describe('receiving a return (Warehouse)', () => {
     assert.equal(r.body.total, 3 * 1950);
     assert.equal((await stock(f.skuId)).physical_qty, before.physical_qty + 3);
     const ledger = (await t.get(`/batches/${f.batchId}/ledger`, t.adminToken)).body.entries.at(-1);
-    assert.deepEqual([ledger.reason, ledger.qty_change, ledger.ref_type], ['RETURN_GOOD', 3, 'credit_note']);
+    assert.deepEqual([ledger.reason, ledger.qty_change, ledger.ref_type], ['RETURN_GOOD', 1, 'credit_note'], 'one ledger row per returned box');
     const cn = (await t.get(`/credit-notes/${id}`, admin.token)).body;
     assert.deepEqual([cn.status, cn.lines[0].received_qty, cn.total, cn.fy], ['RECEIVED', 3, 5850, currentFy()]);
     assert.equal((await receive(id, [{ return_line_id: rl.id, barcode: f.barcode, condition: 'GOOD', qty: 1 }])).status, 409);
@@ -116,7 +116,7 @@ describe('receiving a return (Warehouse)', () => {
     assert.equal(s.physical_qty, before.physical_qty, 'nothing back to sellable');
     assert.equal(s.inspection_qty, before.inspection_qty, 'no review queue');
     const got = await t.sql('SELECT rr.condition, rr.qty, rr.batch_id IS NULL AS no_barcode FROM return_receipt rr JOIN return_line rl ON rl.id = rr.return_line_id WHERE rl.credit_note_id = $1 ORDER BY rr.qty', [id]);
-    assert.deepEqual(got.map((x: any) => [x.condition, x.qty, x.no_barcode]), [['DAMAGED', 1, true], ['DAMAGED', 2, false]]);
+    assert.deepEqual(got.map((x: any) => [x.condition, x.qty, x.no_barcode]).sort(), [['DAMAGED', 1, false], ['DAMAGED', 1, false], ['DAMAGED', 1, true]]);
     assert.equal((await t.get('/inspection', t.adminToken)).status, 404, 'the inspection queue is gone');
     const reg = (await t.get('/reports/credit-note-register', t.adminToken)).body.rows.find((x: any) => x.cn_no === r.body.cn_no);
     assert.equal(reg.damaged, 3);
@@ -131,7 +131,7 @@ describe('receiving a return (Warehouse)', () => {
     await t.sql("UPDATE batch SET expiry_month = date_trunc('month', now() - interval '2 months')::date WHERE id = $1", [f.batchId]);
     const r = await receive(id, [{ return_line_id: (await lineOf(id)).id, barcode: f.barcode, condition: 'GOOD', qty: 1 }]);
     assert.equal(r.status, 200, JSON.stringify(r.body));
-    assert.deepEqual(r.body.expired_written_off, [f.barcode]);
+    assert.deepEqual(r.body.expired_written_off, [(await t.boxCodes(f.barcode, 'WRITTEN_OFF'))[0]], 'names the box');
     const [rr] = await t.sql('SELECT condition FROM return_receipt rr JOIN return_line rl ON rl.id = rr.return_line_id WHERE rl.credit_note_id = $1', [id]);
     assert.equal(rr.condition, 'DAMAGED');
   });
@@ -172,6 +172,25 @@ describe('receiving a return (Warehouse)', () => {
     assert.ok(listed.some((c: any) => c.id === id && c.boxes === 1));
     const log = await t.sql("SELECT action FROM audit_log WHERE entity = 'credit_note' AND entity_id = $1", [String(id)]);
     assert.deepEqual(log.map((a: any) => a.action), ['RECORD_RETURN']);
+  });
+});
+
+describe('returned boxes are scanned one by one (R29a)', () => {
+  it('a box must have gone out on that invoice, and can come back only once', async () => {
+    const one = await invoiced(2);
+    const two = await invoiced(2);
+    const id = (await record(one.v.id, [{ invoice_line_id: one.line.id, qty: 2 }])).body.id;
+    const rl = (await lineOf(id)).id;
+    const [mine] = await t.boxCodes(one.f.barcode, 'OUT');
+    const [theirs] = await t.boxCodes(two.f.barcode, 'OUT');
+    const post = (entries: any[]) => t.post(`/credit-notes/${id}/receive`, wh.token, { entries });
+    const wrong = await post([{ return_line_id: rl, barcode: theirs, condition: 'GOOD', qty: 1 }]);
+    assert.equal(wrong.status, 400);
+    assert.match(wrong.body.error, /different item|different invoice/);
+    const twice = await post([{ return_line_id: rl, barcode: mine, condition: 'GOOD', qty: 1 }, { return_line_id: rl, barcode: mine, condition: 'GOOD', qty: 1 }]);
+    assert.equal(twice.status, 409, 'the same box twice in one return');
+    assert.equal((await post([{ return_line_id: rl, barcode: mine, condition: 'GOOD', qty: 1 }])).status, 200);
+    assert.equal((await t.sql('SELECT status FROM box WHERE code = $1', [mine]))[0].status, 'IN_STOCK', 'back on the shelf');
   });
 });
 

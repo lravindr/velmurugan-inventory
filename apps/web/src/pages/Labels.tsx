@@ -24,6 +24,8 @@ export function Labels() {
   const { id } = useParams();
   const { data: r, loading, error } = useLoad(() => api(`/receipts/${id}`), [id]);
   const [onePerBatch, setOnePerBatch] = useState(false);
+  // Re-labelling stock already in the warehouse: print only the boxes still on the shelf.
+  const [inStockOnly, setInStockOnly] = useState(false);
   // A truck received in parts (R11e): print one part's boxes, or the whole receipt.
   const [search, setSearch] = useSearchParams();
   const partId = search.get('part') ?? '';
@@ -32,9 +34,13 @@ export function Labels() {
   if (!r) return <Loading loading={loading} error={error} />;
 
   const part = r.parts?.find((p: any) => String(p.id) === partId);
-  const qtyOf = (b: any) => (part ? part.posted.filter((x: any) => x.batch_id === b.id).reduce((t: number, x: any) => t + x.qty, 0) : b.received_qty);
-  const labels = r.batches.filter((b: any) => qtyOf(b) > 0).flatMap((b: any) =>
-    Array.from({ length: onePerBatch ? 1 : qtyOf(b) }, (_, n) => ({ ...b, key: `${b.id}-${n}` })));
+  // One label per box, each with its own code (R29a). A part prints just the boxes it added to each batch.
+  const inPart = (b: any, box: any) => !part || part.posted.some((x: any) => x.batch_id === b.id
+    && box.seq >= (x.first_box ?? 1) && box.seq < (x.first_box ?? 1) + x.qty);
+  const labels = r.batches.flatMap((b: any) => {
+    const boxes = (b.boxes ?? []).filter((x: any) => inPart(b, x) && (!inStockOnly || x.status === 'IN_STOCK'));
+    return (onePerBatch ? boxes.slice(0, 1) : boxes).map((x: any) => ({ ...b, box: x, of: b.boxes.length, key: x.code }));
+  });
 
   return (
     <>
@@ -47,6 +53,7 @@ export function Labels() {
               {r.parts.map((p: any, i: number) => <option key={p.id} value={p.id}>
                 Part {i + 1} · {num(p.posted.reduce((t: number, x: any) => t + x.qty, 0))} boxes</option>)}
             </select>}
+            <label className="row"><input type="checkbox" checked={inStockOnly} onChange={(e) => setInStockOnly(e.target.checked)} /> Only boxes in the warehouse</label>
             <label className="row"><input type="checkbox" checked={onePerBatch} onChange={(e) => setOnePerBatch(e.target.checked)} /> One label per batch (test print)</label>
             <select value={paper} onChange={(e) => setPaper(e.target.value as Paper)}>
               <option value="roll">Label printer roll · 50 × 30 mm, one per label</option>
@@ -71,13 +78,14 @@ export function Labels() {
 function Label({ b }: { b: any }) {
   const ref = useRef<SVGSVGElement>(null);
   useEffect(() => {
-    if (ref.current) JsBarcode(ref.current, b.barcode, { format: 'CODE128', height: 34, fontSize: 13, margin: 0, width: 1.6 });
-  }, [b.barcode]);
+    if (ref.current) JsBarcode(ref.current, b.box.code, { format: 'CODE128', height: 30, fontSize: 13, margin: 0, width: 1.5 });
+  }, [b.box.code]);
   return (
     <div className="label">
       <div className="t">{b.manufacturer} · {b.item}</div>
-      <div className="m"><span>MRP ₹{num(b.mrp)}</span><span>{b.unit} ({b.content})</span><span>EXP {b.expiry}</span></div>
+      <div className="m"><span>MRP ₹{num(b.mrp)}</span><span className="pack">{b.unit} ({b.content})</span><span>EXP {b.expiry}</span></div>
       <svg ref={ref} />
+      <div className="m"><span>Batch <b>{b.barcode}</b></span><span>Box <b>{b.box.seq}</b> of {b.of}</span></div>
     </div>
   );
 }

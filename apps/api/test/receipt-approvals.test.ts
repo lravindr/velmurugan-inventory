@@ -241,6 +241,11 @@ describe('a truck received in parts (R11e)', () => {
     assert.deepEqual(a2.batches.map((b: any) => [b.joined, b.qty]), [[true, 7], [false, 3]]);
     const [b] = await t.sql('SELECT received_qty, sellable_qty FROM batch WHERE id = $1', [a1.batches[0].id]);
     assert.deepEqual([b.received_qty, b.sellable_qty], [17, 17]);
+    // One label code per box (R29a): numbering continues on the same batch — 01..10, then 11..17.
+    const codes = (await t.sql('SELECT code FROM box WHERE batch_id = $1 ORDER BY seq', [a1.batches[0].id])).map((r: any) => r.code);
+    assert.equal(codes.length, 17);
+    assert.deepEqual([codes[0], codes[9], codes[10], codes[16]], ['01', '10', '11', '17'].map((n) => `${a1.batches[0].barcode}-${n}`));
+    assert.deepEqual([a1.batches[0].first_box, a2.batches[0].first_box], [1, 11]);
     // Labels for the second part print just its boxes.
     const r = (await t.get(`/receipts/${a1.id}`, wh.token)).body;
     assert.deepEqual(r.parts.map((p: any) => p.posted.map((x: any) => x.qty)), [[10], [7, 3]]);

@@ -118,9 +118,10 @@ export async function dispatchRoutes(app: FastifyInstance) {
     if (!load) throw notFound('Load');
     const lines = await loadLines(pool, id);
     const scans = await rows(pool, `
-      SELECT sc.id, sc.qty, sc.scanned_at, b.barcode, i.name AS item, k.mrp, s.name AS store, u.full_name AS scanned_by,
+      SELECT sc.id, sc.qty, sc.scanned_at, coalesce(bx.code, b.barcode) AS barcode, i.name AS item, k.mrp, s.name AS store, u.full_name AS scanned_by,
              fb.barcode AS swapped_from
         FROM load_scan sc JOIN load_line ll ON ll.id = sc.load_line_id JOIN batch b ON b.id = sc.batch_id
+        LEFT JOIN box bx ON bx.id = sc.box_id
         LEFT JOIN batch fb ON fb.id = sc.swapped_from_batch_id
         JOIN order_line l ON l.id = ll.order_line_id JOIN sku k ON k.id = l.sku_id JOIN item i ON i.id = k.item_id
         JOIN sales_order o ON o.id = l.order_id JOIN store s ON s.id = o.store_id AND s.active JOIN app_user u ON u.id = sc.scanned_by
@@ -255,44 +256,38 @@ export async function dispatchRoutes(app: FastifyInstance) {
   app.post('/loads/:id/scan', async (req) => {
     requireCap(req, 'dispatch.scan');
     const id = Number((req.params as any).id);
-    const b = z.object({ barcode: z.string().trim().min(1), qty: z.number().int().positive().max(1000).default(1) }).parse(req.body);
+    // One scan is one box (R29a): its own label code, e.g. 1000123-07. A box can be on only one truck, once.
+    const b = z.object({ barcode: z.string().trim().min(1) }).parse(req.body);
     return tx(async (c) => {
       await lockOpenLoad(c, id);
-      const batch = await one(c, `SELECT b.id, b.sku_id, b.sellable_qty, batch_is_expired(b.expiry_month) AS expired, i.name AS item, k.mrp
-                                    FROM batch b JOIN sku k ON k.id = b.sku_id JOIN item i ON i.id = k.item_id
-                                   WHERE b.barcode = $1 FOR UPDATE OF b`, [b.barcode]);
-      if (!batch) throw new HttpError(404, `Unknown barcode ${b.barcode}`);
-      if (batch.expired) throw new HttpError(400, `Batch ${b.barcode} has expired — do not load it`);
-      const lines = (await loadLines(c, id)).filter((l) => l.sku_id === batch.sku_id);
-      if (lines.length === 0) throw new HttpError(400, `${batch.item} (MRP ${batch.mrp}) is not on this load`);
-      const remaining = lines.reduce((s, l) => s + l.planned_qty - l.scanned_qty, 0);
-      if (b.qty > remaining) {
-        throw new HttpError(400, remaining === 0 ? `All ${batch.item} (MRP ${batch.mrp}) for this load is already scanned`
-          : `Only ${remaining} more ${batch.item} (MRP ${batch.mrp}) needed on this load`);
+      const box = await one(c, `SELECT x.id, x.code, x.status, b.id AS batch_id, b.barcode, b.sku_id, b.sellable_qty,
+                                       batch_is_expired(b.expiry_month) AS expired, i.name AS item, k.mrp
+                                  FROM box x JOIN batch b ON b.id = x.batch_id JOIN sku k ON k.id = b.sku_id JOIN item i ON i.id = k.item_id
+                                 WHERE x.code = $1 FOR UPDATE OF x, b`, [b.barcode]);
+      if (!box) {
+        const batchOnly = await one(c, 'SELECT id FROM batch WHERE barcode = $1', [b.barcode]);
+        throw new HttpError(batchOnly ? 400 : 404, batchOnly
+          ? `${b.barcode} is a batch number: scan the box's own label (like ${b.barcode}-01)` : `Unknown barcode ${b.barcode}`);
       }
-      const onOpenLoads = (await one(c, `SELECT coalesce(sum(sc.qty), 0)::int AS n FROM load_scan sc
-                                          JOIN load_line ll ON ll.id = sc.load_line_id WHERE sc.batch_id = $1 AND ll.load_open`, [batch.id])).n;
-      const free = batch.sellable_qty - onOpenLoads;
-      if (b.qty > free) throw new HttpError(400, `Batch ${b.barcode} has only ${Math.max(0, free)} box(es) not already on a truck`);
+      if (box.status === 'ON_TRUCK') throw new HttpError(409, `Box ${box.code} is already scanned onto a truck`);
+      if (box.status !== 'IN_STOCK') throw new HttpError(409, `Box ${box.code} is not in the warehouse (${box.status === 'OUT' ? 'already delivered' : 'written off'})`);
+      if (box.expired) throw new HttpError(400, `Box ${box.code} has expired — do not load it`);
+      const lines = (await loadLines(c, id)).filter((l) => l.sku_id === box.sku_id);
+      if (lines.length === 0) throw new HttpError(400, `${box.item} (MRP ${box.mrp}) is not on this load`);
+      const remaining = lines.reduce((s, l) => s + l.planned_qty - l.scanned_qty, 0);
+      if (remaining === 0) throw new HttpError(400, `All ${box.item} (MRP ${box.mrp}) for this load is already scanned`);
 
       // A box other than the Delivery Note's oldest-first suggestion is allowed — it's the same item + MRP, checked
       // above — and recorded as a swap for the batch it replaced (R36a).
-      const suggested = await oldestFirst(c, batch.sku_id, remaining);
-      const swappedFrom = suggested.length > 0 && !suggested.some((x) => x.batch_id === batch.id) ? suggested[0] : null;
+      const suggested = await oldestFirst(c, box.sku_id, remaining);
+      const swappedFrom = suggested.length > 0 && !suggested.some((x) => x.batch_id === box.batch_id) ? suggested[0] : null;
 
-      let left = b.qty;
-      const given: { store: string; qty: number }[] = [];
-      for (const l of lines) {
-        const take = Math.min(left, l.planned_qty - l.scanned_qty);
-        if (take <= 0) continue;
-        await c.query('INSERT INTO load_scan (load_line_id, batch_id, qty, scanned_by, swapped_from_batch_id) VALUES ($1, $2, $3, $4, $5)',
-          [l.id, batch.id, take, req.user.id, swappedFrom?.batch_id ?? null]);
-        given.push({ store: l.store, qty: take });
-        left -= take;
-        if (left === 0) break;
-      }
-      const planned = lines.reduce((s, l) => s + l.planned_qty, 0);
-      return { item: batch.item, mrp: batch.mrp, given, scanned: planned - remaining + b.qty, planned,
+      const l = lines.find((x) => x.planned_qty > x.scanned_qty)!;
+      await c.query(`INSERT INTO load_scan (load_line_id, batch_id, qty, scanned_by, swapped_from_batch_id, box_id)
+                     VALUES ($1, $2, 1, $3, $4, $5)`, [l.id, box.batch_id, req.user.id, swappedFrom?.batch_id ?? null, box.id]);
+      await c.query("UPDATE box SET status = 'ON_TRUCK' WHERE id = $1", [box.id]);
+      const planned = lines.reduce((s, x) => s + x.planned_qty, 0);
+      return { item: box.item, mrp: box.mrp, box: box.code, given: [{ store: l.store, qty: 1 }], scanned: planned - remaining + 1, planned,
                swapped_for: swappedFrom ? swappedFrom.barcode : null };
     });
   });
@@ -303,8 +298,9 @@ export async function dispatchRoutes(app: FastifyInstance) {
     const scanId = Number((req.params as any).scanId);
     return tx(async (c) => {
       await lockOpenLoad(c, id);
-      const r = await c.query('DELETE FROM load_scan sc USING load_line ll WHERE sc.load_line_id = ll.id AND sc.id = $1 AND ll.load_id = $2', [scanId, id]);
+      const r = await c.query('DELETE FROM load_scan sc USING load_line ll WHERE sc.load_line_id = ll.id AND sc.id = $1 AND ll.load_id = $2 RETURNING sc.box_id', [scanId, id]);
       if (r.rowCount === 0) throw notFound('Scan');
+      await c.query("UPDATE box SET status = 'IN_STOCK' WHERE id = $1 AND status = 'ON_TRUCK'", [r.rows[0].box_id]);   // back on the shelf
       return { ok: true };
     });
   });
@@ -314,7 +310,9 @@ export async function dispatchRoutes(app: FastifyInstance) {
     const id = Number((req.params as any).id);
     return tx(async (c) => {
       await lockOpenLoad(c, id);
-      // Nothing has left the warehouse yet, so scans are simply discarded and reservations stay.
+      // Nothing has left the warehouse yet, so scans are simply discarded (boxes back on the shelf) and reservations stay.
+      await c.query(`UPDATE box SET status = 'IN_STOCK' WHERE status = 'ON_TRUCK' AND id IN
+                       (SELECT sc.box_id FROM load_scan sc JOIN load_line ll ON ll.id = sc.load_line_id WHERE ll.load_id = $1)`, [id]);
       await c.query('DELETE FROM load_scan sc USING load_line ll WHERE sc.load_line_id = ll.id AND ll.load_id = $1', [id]);
       await c.query('UPDATE load_line SET load_open = false WHERE load_id = $1', [id]);
       await c.query("UPDATE load SET status = 'CANCELLED', closed_by = $2, closed_at = now() WHERE id = $1", [id, req.user.id]);
@@ -387,6 +385,9 @@ export async function dispatchRoutes(app: FastifyInstance) {
         created.push({ id: inv.id, invoice_no: invoiceNo, store: s.name, total });
       }
 
+      // The loaded boxes have left with the truck.
+      await c.query(`UPDATE box SET status = 'OUT' WHERE id IN
+                       (SELECT sc.box_id FROM load_scan sc JOIN load_line ll ON ll.id = sc.load_line_id WHERE ll.load_id = $1)`, [id]);
       await c.query('UPDATE load_line SET load_open = false WHERE load_id = $1', [id]);
       await c.query("UPDATE load SET status = 'CLOSED', closed_by = $2, closed_at = now() WHERE id = $1", [id, req.user.id]);
       for (const orderId of new Set(lines.map((l) => l.order_id))) await refreshOrderStatus(c, orderId);

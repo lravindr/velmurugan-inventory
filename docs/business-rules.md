@@ -202,6 +202,15 @@ All cells confirmed by the product owner (Dec 2026).
     entered; handled with the supplier outside the system.
 29. **Own barcode per batch.** On receipt the system generates a barcode per batch
     (item + MRP + expiry + receipt) and prints a label for each box.
+29a. **Every box has its own label code** (product owner, Dec 2026): the batch number plus
+    the box number, e.g. **1000123-07** (batch 1000123, box 7). The label shows the batch and
+    "box 7 of 20". Numbering continues when a later part of the same truck adds boxes to the
+    batch. One scan is one box: when loading, a box already on a truck (this one or another)
+    is refused, so nothing is counted twice; a bare batch number is not accepted. A returned
+    box must have gone out on that store's invoice and can come back only once. Each box
+    records where it is (in the warehouse, on a truck, delivered, written off). Stock that
+    was received before box labels existed was given box numbers; re-print its labels
+    (Labels → "Only boxes in the warehouse") before go-live.
 30. **Expiry (month/year) is mandatory** for every batch, picked from a list of this month
     up to 24 months ahead: food products don't keep longer, so a later month is refused as a
     typing mistake (opening stock loaded at go-live is exempt).

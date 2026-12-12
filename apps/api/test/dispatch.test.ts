@@ -19,7 +19,8 @@ const stock = async (skuId: number) => (await t.get('/stock', t.adminToken)).bod
 const newLoad = async (districtId: number) =>
   (await t.post('/loads', admin.token, { district_id: districtId, vehicle_no: 'tn29ab1234', driver_name: 'Murugan' })).body.id as number;
 const detail = async (loadId: number) => (await t.get(`/loads/${loadId}`, admin.token)).body;
-const scan = (loadId: number, barcode: string, qty = 1, token = wh.token) => t.post(`/loads/${loadId}/scan`, token, { barcode, qty });
+// Tests say "scan 3 boxes of this batch"; each box is its own scan (R29a).
+const scan = (loadId: number, barcode: string, qty = 1, token = wh.token) => t.scanBoxes(loadId, token, barcode, qty);
 
 describe('planning', () => {
   it('shows districts with reserved orders waiting', async () => {
@@ -114,17 +115,17 @@ describe('scanning boxes onto the truck', () => {
     const note = async () => (await t.get(`/loads/${l}/delivery-note`, wh.token)).body.items.find((x: any) => x.sku_id === f.skuId);
     assert.deepEqual((await note()).to_load.map((x: any) => [x.barcode, x.qty]), [[older.barcode, 4]]);
 
-    const swap = await t.post(`/loads/${l}/scan`, wh.token, { barcode: f.barcode, qty: 1 });
+    const swap = await t.scanBoxes(l, wh.token, f.barcode, 1);
     assert.equal(swap.status, 200, JSON.stringify(swap.body));
     assert.equal(swap.body.swapped_for, older.barcode);
-    const asNoted = await t.post(`/loads/${l}/scan`, wh.token, { barcode: older.barcode, qty: 3 });
+    const asNoted = await t.scanBoxes(l, wh.token, older.barcode, 3);
     assert.equal(asNoted.body.swapped_for, null);
     const n = await note();
     assert.deepEqual(n.to_load, []);
     assert.deepEqual(n.loaded.map((x: any) => [x.barcode, x.qty, x.swapped_from]).sort(),
       [[f.barcode, 1, older.barcode], [older.barcode, 3, null]].sort());
     const other = await t.stockedItem(5);
-    assert.equal((await t.post(`/loads/${l}/scan`, wh.token, { barcode: other.barcode, qty: 1 })).status, 400, 'a different item is never a swap');
+    assert.equal((await t.scanBoxes(l, wh.token, other.barcode, 1)).status, 400, 'a different item is never a swap');
   });
 
   let f: Awaited<ReturnType<TestApp['stockedItem']>>;
@@ -146,15 +147,15 @@ describe('scanning boxes onto the truck', () => {
     assert.equal(r.status, 200);
     assert.equal(r.body.scanned, 4);
     assert.equal(r.body.planned, 5);
-    assert.equal(r.body.given.reduce((s: number, g: any) => s + g.qty, 0), 4);
+    assert.equal(r.body.given.reduce((s: number, g: any) => s + g.qty, 0), 1, 'each scan is one box');
+    assert.match(r.body.box, new RegExp(`^${f.barcode}-\\d{2}$`), 'and names it');
   });
 
   it('refuses more boxes than planned', async () => {
-    const r = await scan(loadId, f.barcode, 2);
+    assert.equal((await scan(loadId, f.barcode, 1)).status, 200, 'the last planned box');
+    const r = await scan(loadId, f.barcode, 1);
     assert.equal(r.status, 400);
-    assert.match(r.body.error, /Only 1 more/);
-    assert.equal((await scan(loadId, f.barcode, 1)).status, 200);
-    assert.match((await scan(loadId, f.barcode, 1)).body.error, /already scanned/);
+    assert.match(r.body.error, /already scanned/);
   });
 
   it('refuses unknown barcodes and items that are not on the load', async () => {
@@ -188,24 +189,22 @@ describe('scanning boxes onto the truck', () => {
     assert.equal((await scan(l, second.body.batches[0].barcode, 2)).status, 200);
   });
 
-  it('does not let two trucks take the same boxes from one batch', async () => {
-    const g = await t.stockedItem(3);
+  it('one box can be scanned onto only one truck, even when two trucks scan it at the same moment (R29a)', async () => {
+    const g = await t.stockedItem(4);
     const { storeId, districtId } = await t.makeStore(1, 'SIVAGANGAI');
     const o1 = await t.placeOrder(rep.token, storeId, [{ sku_id: g.skuId, qty: 2 }]);
-    await t.changeStock(g.batchId, 1);  // 4 boxes
     const o2 = await t.placeOrder(rep.token, storeId, [{ sku_id: g.skuId, qty: 2 }]);
     const l1 = await newLoad(districtId);
     const l2 = await newLoad(districtId);
     await t.post(`/loads/${l1}/orders`, admin.token, { order_ids: [o1.orderId] });
     await t.post(`/loads/${l2}/orders`, admin.token, { order_ids: [o2.orderId] });
-    // Both trucks scan 2 at once; batch has 4, so both succeed. A third scan anywhere would fail.
-    const [a, b] = await Promise.all([scan(l1, g.barcode, 2), scan(l2, g.barcode, 2)]);
-    assert.equal(a.status, 200);
-    assert.equal(b.status, 200);
-    await t.sql('UPDATE load_line SET planned_qty = planned_qty + 1 WHERE load_id = $1', [l2]);
-    const c = await scan(l2, g.barcode, 1);
-    assert.equal(c.status, 400);
-    assert.match(c.body.error, /not already on a truck/);
+    const [box] = await t.boxCodes(g.barcode);
+    const both = await Promise.all([l1, l2].map((l) => t.post(`/loads/${l}/scan`, wh.token, { barcode: box })));
+    assert.deepEqual(both.map((r) => r.status).sort(), [200, 409]);
+    const refused = both.find((r) => r.status === 409)!;
+    assert.match(refused.body.error, /already scanned onto a truck/);
+    assert.equal((await t.post(`/loads/${l1}/scan`, wh.token, { barcode: box })).status, 409, 'and not twice on the same truck');
+    assert.equal((await t.post(`/loads/${l1}/scan`, wh.token, { barcode: g.barcode })).status, 400, 'a bare batch number is not a box');
   });
 
   it('can undo a mis-scan', async () => {

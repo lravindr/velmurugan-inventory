@@ -26,13 +26,13 @@ before(async () => {
   const o = await t.placeOrder(rep2.token, storeId, [{ sku_id: f.skuId, qty: 6 }]);
   const load = (await t.post('/loads', del.token, { district_id: districtId, vehicle_no: 'tn29ab1234', driver_name: 'Murugan' })).body.id;
   await t.post(`/loads/${load}/orders`, del.token, { order_ids: [o.orderId] });
-  await t.post(`/loads/${load}/scan`, del.token, { barcode: f.barcode, qty: 6 });
+  await t.scanBoxes(load, del.token, f.barcode, 6);
   const inv = (await t.post(`/loads/${load}/close`, del.token)).body.invoices[0];
   invoiceNo = inv.invoice_no;
   const v = (await t.get(`/invoices/${inv.id}`, del.token)).body;
   const cn = (await t.post('/credit-notes', wh.token, { invoice_id: v.id, lines: [{ invoice_line_id: v.lines[0].id, qty: 2 }] })).body.id;
   const rl = (await t.get(`/credit-notes/${cn}`, wh.token)).body.lines[0].id;
-  await t.post(`/credit-notes/${cn}/receive`, wh.token, { entries: [{ return_line_id: rl, barcode: f.barcode, condition: 'GOOD', qty: 2 }] });
+  await t.post(`/credit-notes/${cn}/receive`, wh.token, { entries: await t.boxEntries([{ return_line_id: rl, barcode: f.barcode, condition: 'GOOD', qty: 2 }]) });
 });
 after(async () => { await t.close(); });
 
@@ -97,7 +97,7 @@ describe('reports', () => {
 
   it('stock ledger names the receipt, load and credit note behind each movement', async () => {
     const rows = (await run('stock-ledger', admin.token, `?q=${f.barcode}`)).body.rows;
-    assert.deepEqual(rows.map((r: any) => r.reason), ['RECEIPT', 'LOAD_OUT', 'RETURN_GOOD']);
+    assert.deepEqual(rows.map((r: any) => r.reason), ['RECEIPT', 'LOAD_OUT', 'RETURN_GOOD', 'RETURN_GOOD'], 'one row per returned box');
     assert.match(rows[1].ref, /LOAD/);
     assert.match(rows[2].ref, /CN/);
   });
