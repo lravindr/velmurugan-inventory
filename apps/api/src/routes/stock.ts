@@ -105,45 +105,6 @@ export async function stockRoutes(app: FastifyInstance) {
     return b;
   });
 
-  // Stock adjustments with a reason; Super Admin only (R9, R11).
-  app.post('/adjustments', async (req) => {
-    requireCap(req, 'stock.adjust');
-    const b = z.object({
-      batch_id: z.number().int(),
-      qty_change: z.number().int().refine((n) => n !== 0, 'cannot be zero'),
-      reason: z.enum(['DAMAGED', 'EXPIRED', 'COUNT_CORRECTION', 'OTHER']),
-      note: z.string().trim().default(''),
-    }).parse(req.body);
-    if (b.reason === 'OTHER' && !b.note) throw new HttpError(400, 'Add a note explaining the adjustment');
-    if ((b.reason === 'DAMAGED' || b.reason === 'EXPIRED') && b.qty_change > 0) {
-      throw new HttpError(400, 'Damaged or expired adjustments must reduce stock');
-    }
-    return tx(async (c) => {
-      const adj = await one(c,
-        'INSERT INTO adjustment (batch_id, qty_change, reason, note, user_id) VALUES ($1, $2, $3, $4, $5) RETURNING id',
-        [b.batch_id, b.qty_change, b.reason, b.note, req.user.id]);
-      await moveStock(c, { batchId: b.batch_id, bucket: 'SELLABLE', qty: b.qty_change, reason: 'ADJUSTMENT',
-        refType: 'adjustment', refId: adj.id, note: `${b.reason}${b.note ? ': ' + b.note : ''}`, userId: req.user.id });
-      await audit(c, req.user.id, 'ADJUST', 'batch', b.batch_id, b);
-      // Less stock than is reserved: cut the newest orders (R14).
-      const reduced = b.qty_change < 0
-        ? await reconcileReservations(c, [(await one(c, 'SELECT sku_id FROM batch WHERE id = $1', [b.batch_id])).sku_id], req.user.id)
-        : [];
-      return { ...adj, orders_reduced: reduced };
-    });
-  });
-
-  app.get('/adjustments', async (req) => {
-    requireCap(req, 'stock.view');
-    return rows(pool, `
-      SELECT a.id, a.created_at, a.qty_change, a.reason, a.note, u.full_name AS user_name,
-             b.barcode, to_char(b.expiry_month, 'MM/YYYY') AS expiry, s.mrp, i.name AS item, m.name AS manufacturer
-        FROM adjustment a JOIN app_user u ON u.id = a.user_id JOIN batch b ON b.id = a.batch_id
-        JOIN sku s ON s.id = b.sku_id JOIN item i ON i.id = s.item_id JOIN manufacturer m ON m.id = i.manufacturer_id
-       ORDER BY a.id DESC LIMIT 500`);
-  });
-
-  // Expired batches still holding stock (R31): unsellable until written off.
   // Near expiry (Super Admin only): batches holding stock that expire within `days` (default: the
   // near-expiry setting), soonest first. Batches already expired come first so they can be written off (R31).
   app.get('/near-expiry', async (req) => {

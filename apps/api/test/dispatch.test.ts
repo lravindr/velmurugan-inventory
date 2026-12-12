@@ -192,7 +192,7 @@ describe('scanning boxes onto the truck', () => {
     const g = await t.stockedItem(3);
     const { storeId, districtId } = await t.makeStore(1, 'SIVAGANGAI');
     const o1 = await t.placeOrder(rep.token, storeId, [{ sku_id: g.skuId, qty: 2 }]);
-    await t.post('/adjustments', t.adminToken, { batch_id: g.batchId, qty_change: 1, reason: 'COUNT_CORRECTION' });  // 4 boxes
+    await t.changeStock(g.batchId, 1);  // 4 boxes
     const o2 = await t.placeOrder(rep.token, storeId, [{ sku_id: g.skuId, qty: 2 }]);
     const l1 = await newLoad(districtId);
     const l2 = await newLoad(districtId);

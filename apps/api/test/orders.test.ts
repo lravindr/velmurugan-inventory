@@ -180,11 +180,10 @@ describe('automatic reduction when stock drops (R14, R31)', () => {
     const { storeId } = await t.makeStore();
     const older = await t.placeOrder(rep.token, storeId, [{ sku_id: f.skuId, qty: 6 }]);
     const newer = await t.placeOrder(rep2.token, storeId, [{ sku_id: f.skuId, qty: 4 }]);
-    const r = await t.post('/adjustments', t.adminToken, { batch_id: f.batchId, qty_change: -3, reason: 'DAMAGED' });
-    assert.equal(r.status, 200);
-    assert.equal(r.body.orders_reduced.length, 1);
-    assert.equal(r.body.orders_reduced[0].order_id, newer.orderId);
-    assert.equal(r.body.orders_reduced[0].qty, 3);
+    const cuts = await t.changeStock(f.batchId, -3);
+    assert.equal(cuts.length, 1);
+    assert.equal(cuts[0].order_id, newer.orderId);
+    assert.equal(cuts[0].qty, 3);
     const s = await stock(f.skuId);
     assert.deepEqual([s.physical_qty, s.reserved_qty], [7, 7]);
     assert.equal((await order(older.orderId)).body.lines[0].open_qty, 6, 'older order untouched');
@@ -204,7 +203,7 @@ describe('automatic reduction when stock drops (R14, R31)', () => {
     const f = await t.stockedItem(5);
     const { storeId } = await t.makeStore();
     const r = await t.placeOrder(rep.token, storeId, [{ sku_id: f.skuId, qty: 5 }]);
-    await t.post('/adjustments', t.adminToken, { batch_id: f.batchId, qty_change: -5, reason: 'COUNT_CORRECTION' });
+    await t.changeStock(f.batchId, -5);
     assert.equal((await order(r.orderId)).body.status, 'CANCELLED');
   });
 
@@ -226,7 +225,7 @@ describe('automatic reduction when stock drops (R14, R31)', () => {
     await t.post(`/loads/${load.body.id}/orders`, t.adminToken, { order_ids: [r.orderId] });
     const line = (await t.get(`/loads/${load.body.id}`, t.adminToken)).body.lines[0];
     await t.put(`/loads/${load.body.id}/lines/${line.id}`, t.adminToken, { planned_qty: 7 });
-    await t.post('/adjustments', t.adminToken, { batch_id: f.batchId, qty_change: -5, reason: 'DAMAGED' });
+    await t.changeStock(f.batchId, -5);
     const l = (await order(r.orderId)).body.lines[0];
     assert.equal(l.open_qty, 7, 'only the 3 unplanned boxes could be cut');
     assert.equal(l.auto_reduced, 3);
@@ -239,7 +238,7 @@ describe('order catalogue for reps', () => {
     const { manufacturerId, itemId } = await t.makeItem();
     await t.receive(t.adminToken, manufacturerId, [{ item_id: itemId, mrp: 77, expiry: month(6), qty: 5 }]);  // unrated
     const empty = await t.stockedItem(1);
-    await t.post('/adjustments', t.adminToken, { batch_id: empty.batchId, qty_change: -1, reason: 'DAMAGED' });
+    await t.changeStock(empty.batchId, -1);
     const { storeId } = await t.makeStore(3);
     const items = (await t.get(`/order-items?store_id=${storeId}`, rep.token)).body;
     const mine = items.find((x: any) => x.sku_id === f.skuId);

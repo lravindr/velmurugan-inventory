@@ -58,61 +58,6 @@ describe('stock figures', () => {
   });
 });
 
-describe('adjustments', () => {
-  it('reduces stock with a reason and writes a ledger entry', async () => {
-    const f = await t.stockedItem(20);
-    const r = await t.post('/adjustments', t.adminToken, { batch_id: f.batchId, qty_change: -3, reason: 'DAMAGED', note: 'crushed' });
-    assert.equal(r.status, 200);
-    assert.equal((await batch(f.batchId)).sellable_qty, 17);
-    const ledger = await t.get(`/batches/${f.batchId}/ledger`, t.adminToken);
-    const last = ledger.body.entries.at(-1);
-    assert.equal(last.reason, 'ADJUSTMENT');
-    assert.equal(last.qty_change, -3);
-    assert.equal(last.note, 'DAMAGED: crushed');
-    assert.equal(last.sellable_after, 17);
-  });
-
-  it('allows count corrections upwards', async () => {
-    const f = await t.stockedItem(5);
-    assert.equal((await t.post('/adjustments', t.adminToken, { batch_id: f.batchId, qty_change: 2, reason: 'COUNT_CORRECTION' })).status, 200);
-    assert.equal((await batch(f.batchId)).sellable_qty, 7);
-  });
-
-  it('never lets stock go below zero, and saves nothing when refused', async () => {
-    const f = await t.stockedItem(5);
-    const r = await t.post('/adjustments', t.adminToken, { batch_id: f.batchId, qty_change: -6, reason: 'DAMAGED' });
-    assert.equal(r.status, 400);
-    assert.equal((await batch(f.batchId)).sellable_qty, 5);
-    assert.equal((await t.sql('SELECT count(*)::int AS n FROM adjustment WHERE batch_id = $1', [f.batchId]))[0].n, 0);
-  });
-
-  it('enforces reason rules', async () => {
-    const f = await t.stockedItem(5);
-    const adj = (body: object) => t.post('/adjustments', t.adminToken, { batch_id: f.batchId, ...body });
-    assert.equal((await adj({ qty_change: 1, reason: 'DAMAGED' })).status, 400, 'damage must reduce');
-    assert.equal((await adj({ qty_change: 1, reason: 'EXPIRED' })).status, 400, 'expiry must reduce');
-    assert.equal((await adj({ qty_change: -1, reason: 'OTHER' })).status, 400, 'other needs a note');
-    assert.equal((await adj({ qty_change: 0, reason: 'COUNT_CORRECTION' })).status, 400);
-    assert.equal((await adj({ qty_change: 1.5, reason: 'COUNT_CORRECTION' })).status, 400);
-    assert.equal((await adj({ qty_change: -1, reason: 'THEFT' })).status, 400);
-    assert.equal((await adj({ qty_change: -1, reason: 'OTHER', note: 'sample to store' })).status, 200);
-  });
-
-  it('handles simultaneous adjustments on one batch without overselling', async () => {
-    const f = await t.stockedItem(20);
-    // 10 people each try to remove 3 boxes at the same moment: only 6 can succeed (18 of 20).
-    const results = await Promise.all(Array.from({ length: 10 }, () =>
-      t.post('/adjustments', t.adminToken, { batch_id: f.batchId, qty_change: -3, reason: 'DAMAGED' })));
-    const ok = results.filter((r) => r.status === 200).length;
-    assert.equal(ok, 6);
-    assert.equal(results.filter((r) => r.status === 400).length, 4);
-    assert.equal((await batch(f.batchId)).sellable_qty, 2);
-    assert.equal((await t.sql('SELECT count(*)::int AS n FROM adjustment WHERE batch_id = $1', [f.batchId]))[0].n, 6);
-    const [l] = await t.sql("SELECT sum(qty_change)::int AS s FROM stock_ledger WHERE batch_id = $1 AND bucket = 'SELLABLE'", [f.batchId]);
-    assert.equal(l.s, 2);
-  });
-});
-
 describe('near expiry and expired stock write-off', () => {
   it('lists expired batches holding stock first, and writes them off to zero', async () => {
     const f = await t.stockedItem(9);

@@ -53,7 +53,7 @@ Other commands:
 | Command | What it does |
 |---|---|
 | `npm run typecheck` | Type-checks API and web |
-| `npm test` | API integration tests (204 tests, ~6 s). Each test file gets a fresh `vinv_test` database; your `vinv` data is never touched |
+| `npm test` | API integration tests (182 tests, ~6 s). Each test file gets a fresh `vinv_test` database; your `vinv` data is never touched |
 | `npm run db:reset` | **Deletes all data**, recreates the schema and the superadmin user |
 
 `DATABASE_URL` (default `postgres:///vinv`) and `PORT` (default `3001`) configure the API.
@@ -87,7 +87,7 @@ secure storage, valid 7 days); the browser keeps using its httpOnly cookie.
 ```
 apps/api      Fastify + PostgreSQL API (TypeScript)
   migrations/   SQL migrations, applied in name order
-  src/routes/   one file per area (stores, items, receipts, stock, imports, orders, dispatch, invoices, returns, reports, …)
+  src/routes/   one file per area (stores, items, receipts, stock, orders, dispatch, invoices, returns, reports, …)
   src/orders.ts reservation rules shared by orders and dispatch
 apps/web      React + Vite front end
   src/pages/    one file per screen
@@ -100,8 +100,8 @@ docs/         requirements, design, analysis of the old app
 PostgreSQL database, so locks, constraints and transactions are exercised for real.
 One file per area: `auth`, `permissions` (the role table, checked server-side),
 `masters` (users, settings, stores, items, rates), `receiving` (numbering, barcodes,
-expiry), `stock` (figures, adjustments incl. concurrent ones, write-offs,
-ledger integrity), `import` (CSV rules, all-or-nothing), `alerts`, `orders` (submit,
+expiry), `stock` (figures, write-offs, rep view,
+ledger integrity), `receipt-approvals` (approval, trucks in parts), `alerts`, `orders` (submit,
 reservation, edit/cancel, auto-reduction), `dispatch` (planning, scanning, closing,
 invoices), `returns` (recording limits, receiving, write-offs, credit-note numbers),
 `reports` (every report runs; role access; sales net of returns, margin, Near/Far).
@@ -114,7 +114,7 @@ PostgreSQL 16 service on every pull request.
 
 - Every stock movement goes through `moveStock()` in `apps/api/src/routes/stock.ts`:
   it writes a `stock_ledger` row and moves the batch's cached balance in one statement.
-- Receiving (and opening-stock import) goes through `createReceipt()` in
+- Receiving goes through `createReceipt()` in
   `apps/api/src/receiving.ts`.
 - Physical / reserved / available per item + MRP come from the `sku_stock` view.
   Reserved = ordered − invoiced − cancelled on submitted orders (`sku_reserved` view).

@@ -12,7 +12,7 @@ export interface SessionUser {
 
 /** Capabilities from the persona table in docs/business-rules.md (R10). */
 export type Cap =
-  | 'users.manage' | 'settings.manage' | 'import'
+  | 'users.manage' | 'settings.manage'
   | 'items.view' | 'items.manage' | 'rates.view' | 'rates.manage' // rates.manage: set rates directly and approve proposals
   | 'rates.propose'    // propose rate changes for a Super Admin to approve (R11a)
   | 'items.group'      // set and change item groups (Admin, Super Admin)
@@ -31,7 +31,7 @@ export type Cap =
   | 'reports.stock'     // stock reports
   | 'reports.commission'; // sales-rep volume for commission (Super Admin)
 
-const ALL_CAPS: Cap[] = ['users.manage', 'settings.manage', 'import', 'items.view', 'items.manage',
+const ALL_CAPS: Cap[] = ['users.manage', 'settings.manage', 'items.view', 'items.manage',
   'rates.view', 'rates.manage', 'rates.propose', 'items.group', 'stores.view', 'stores.manage', 'stock.view', 'stock.receive',
   'stock.adjust', 'cost.view', 'orders.create', 'orders.all', 'orders.manage', 'dispatch.plan', 'dispatch.scan', 'invoices.view',
   'returns.record', 'returns.receive', 'reports.view', 'reports.stock', 'reports.commission', 'dashboard.view'];

@@ -63,10 +63,8 @@ describe('Super Admin only', () => {
     ['retire manufacturers', (tok) => t.put(`/manufacturers/${fixture.manufacturerId}`, tok, { active: false })],
     ['approve receipts', (tok) => t.post('/receipt-requests/1/approve', tok, {})],
     ['reject receipts', (tok) => t.post('/receipt-requests/1/reject', tok, { reason: 'no' })],
-    ['adjust stock', (tok) => t.post('/adjustments', tok, { batch_id: fixture.batchId, qty_change: -1, reason: 'DAMAGED' })],
     ['see near expiry', (tok) => t.get('/near-expiry', tok)],
     ['write off expired stock', (tok) => t.post(`/expired/${fixture.batchId}/write-off`, tok)],
-    ['import CSV', (tok) => t.csv('/import/stores', tok, 'district,area,name,address,pin,mobile,gstin,rate_tier,distance\nA,B,C,,,,,1,NEAR\n')],
     ['run the integrity check', (tok) => t.get('/integrity', tok)],
     ['see the commission report', (tok) => t.get('/reports/rep-commission', tok)],
   ];
