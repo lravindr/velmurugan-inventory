@@ -26,16 +26,16 @@ export function setUnauthorizedHandler(fn: () => void) {
 }
 
 export class ApiError extends Error {
-  constructor(public status: number, message: string) {
+  constructor(public status: number, message: string, public details?: unknown) {
     super(message);
   }
 }
 
-export async function api<T = any>(path: string, body?: unknown): Promise<T> {
+export async function api<T = any>(path: string, body?: unknown, method?: 'PUT' | 'DELETE'): Promise<T> {
   let res: Response;
   try {
     res = await fetch(API_URL + path, {
-      method: body === undefined ? 'GET' : 'POST',
+      method: method ?? (body === undefined ? 'GET' : 'POST'),
       headers: {
         ...(body === undefined ? {} : { 'content-type': 'application/json' }),
         ...(token ? { authorization: `Bearer ${token}` } : {}),
@@ -48,7 +48,7 @@ export async function api<T = any>(path: string, body?: unknown): Promise<T> {
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     if (res.status === 401 && path !== '/auth/login') onUnauthorized();
-    throw new ApiError(res.status, data.error ?? `Server error ${res.status}`);
+    throw new ApiError(res.status, data.error ?? `Server error ${res.status}`, data.details);
   }
   return data as T;
 }

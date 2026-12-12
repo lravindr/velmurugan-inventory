@@ -10,17 +10,6 @@ const stockRow = async (skuId: number) => (await t.get('/stock', t.adminToken)).
 const batch = async (id: number) => (await t.sql('SELECT sellable_qty, inspection_qty FROM batch WHERE id = $1', [id]))[0];
 const expire = (batchId: number) => t.sql('UPDATE batch SET expiry_month = $2::date WHERE id = $1', [batchId, `${month(-1)}-01`]);
 
-/** Puts `qty` boxes of a batch into pending inspection, the way a damaged return will (Milestone 3). */
-async function toInspection(batchId: number | null, skuId: number, qty: number) {
-  if (batchId) {
-    await t.sql('UPDATE batch SET inspection_qty = inspection_qty + $2 WHERE id = $1', [batchId, qty]);
-    await t.sql("INSERT INTO stock_ledger (batch_id, bucket, qty_change, reason, user_id) VALUES ($1, 'INSPECTION', $2, 'RETURN_INSPECTION', 1)", [batchId, qty]);
-  }
-  const [x] = await t.sql("INSERT INTO inspection_item (sku_id, batch_id, qty, source) VALUES ($1, $2, $3, $4) RETURNING id",
-    [skuId, batchId, qty, batchId ? 'RETURN' : 'RETURN_UNKNOWN_BARCODE']);
-  return x.id as number;
-}
-
 describe('stock figures', () => {
   it('physical and available add up across batches of the same item + MRP', async () => {
     const f = await t.stockedItem(20);
@@ -62,7 +51,8 @@ describe('stock figures', () => {
 
   it('can filter to items that have stock', async () => {
     const { itemId } = await t.makeItem();
-    const sku = (await t.post('/skus', t.adminToken, { item_id: itemId, mrp: 99 })).body.id;
+    // An MRP whose stock has all gone (MRPs only ever come from receiving).
+    const [{ id: sku }] = await t.sql('INSERT INTO sku (item_id, mrp) VALUES ($1, 99) RETURNING id', [itemId]);
     assert.ok((await t.get('/stock', t.adminToken)).body.some((s: any) => s.sku_id === sku));
     assert.ok(!(await t.get('/stock?in_stock=true', t.adminToken)).body.some((s: any) => s.sku_id === sku));
   });
@@ -123,19 +113,39 @@ describe('adjustments', () => {
   });
 });
 
-describe('expired stock write-off', () => {
-  it('lists expired batches holding stock and writes them off to zero', async () => {
+describe('near expiry and expired stock write-off', () => {
+  it('lists expired batches holding stock first, and writes them off to zero', async () => {
     const f = await t.stockedItem(9);
     await expire(f.batchId);
-    const list = await t.get('/expired', t.adminToken);
-    assert.ok(list.body.some((b: any) => b.id === f.batchId && b.sellable_qty === 9));
+    const near = (await t.get('/near-expiry', t.adminToken)).body;
+    const row = near.batches.find((b: any) => b.id === f.batchId);
+    assert.ok(row && row.sellable_qty === 9 && row.expired && row.days_left <= 0);
+    assert.ok(near.batches[0].expired, 'expired batches come first');
     const r = await t.post(`/expired/${f.batchId}/write-off`, t.adminToken);
     assert.equal(r.status, 200);
     assert.equal(r.body.written_off, 9);
     assert.equal((await batch(f.batchId)).sellable_qty, 0);
-    assert.ok(!(await t.get('/expired', t.adminToken)).body.some((b: any) => b.id === f.batchId));
+    assert.ok(!(await t.get('/near-expiry', t.adminToken)).body.batches.some((b: any) => b.id === f.batchId));
     const ledger = (await t.get(`/batches/${f.batchId}/ledger`, t.adminToken)).body.entries;
     assert.equal(ledger.at(-1).reason, 'WRITE_OFF');
+  });
+
+  it('lists batches expiring within the chosen days, soonest first; Super Admin only', async () => {
+    const soon = await t.stockedItem(2);
+    await t.sql('UPDATE batch SET expiry_month = $2::date WHERE id = $1', [soon.batchId, `${month(1)}-01`]);
+    const far = await t.stockedItem(2);   // expires in 12 months
+    const within = async (days: number) => (await t.get(`/near-expiry?days=${days}`, t.adminToken)).body.batches.map((b: any) => b.id);
+    assert.ok((await within(70)).includes(soon.batchId));
+    assert.ok(!(await within(70)).includes(far.batchId));
+    assert.ok((await within(400)).includes(far.batchId));
+    const all = (await t.get('/near-expiry?days=400', t.adminToken)).body.batches;
+    assert.deepEqual(all.map((b: any) => b.days_left), [...all.map((b: any) => b.days_left)].sort((a: number, b: number) => a - b));
+    assert.equal((await t.get('/near-expiry', t.adminToken)).body.days, 60, 'defaults to the near-expiry setting');
+    for (const role of ['ADMIN', 'RECEIVING', 'DELIVERY', 'REP'] as const) {
+      const u = await t.makeUser(role);
+      assert.equal((await t.get('/near-expiry', u.token)).status, 403, role);
+    }
+    assert.equal((await t.get('/expired', t.adminToken)).status, 404, 'the old Expired list is gone');
   });
 
   it('refuses to write off a batch that has not expired, or twice', async () => {
@@ -147,40 +157,16 @@ describe('expired stock write-off', () => {
   });
 });
 
-describe('pending inspection', () => {
-  it('restores a known batch’s boxes from inspection to sellable', async () => {
-    const f = await t.stockedItem(10);
-    const id = await toInspection(f.batchId, f.skuId, 2);
-    assert.equal((await stockRow(f.skuId)).inspection_qty, 2);
-    assert.equal((await t.post(`/inspection/${id}/restore`, t.adminToken, {})).status, 200);
-    assert.deepEqual(await batch(f.batchId), { sellable_qty: 12, inspection_qty: 0 });
-    assert.equal((await stockRow(f.skuId)).inspection_qty, 0);
-    const done = await t.get('/inspection?status=RESTORED', t.adminToken);
-    assert.ok(done.body.some((x: any) => x.id === id && x.resolved_by === 'Management'));
-  });
-
-  it('needs a target batch for unknown-barcode returns: same item + MRP, not expired', async () => {
-    const f = await t.stockedItem(10);
-    const other = await t.stockedItem(10);
-    const id = await toInspection(null, f.skuId, 3);
-    assert.equal((await t.post(`/inspection/${id}/restore`, t.adminToken, {})).status, 400);
-    assert.equal((await t.post(`/inspection/${id}/restore`, t.adminToken, { batch_id: other.batchId })).status, 400);
-    const expired = await t.receive(t.adminToken, f.manufacturerId, [{ item_id: f.itemId, mrp: 150, expiry: month(1), qty: 1 }]);
-    await expire(expired.body.batches[0].id);
-    assert.equal((await t.post(`/inspection/${id}/restore`, t.adminToken, { batch_id: expired.body.batches[0].id })).status, 400);
-    assert.equal((await t.post(`/inspection/${id}/restore`, t.adminToken, { batch_id: f.batchId })).status, 200);
-    assert.equal((await batch(f.batchId)).sellable_qty, 13);
-  });
-
-  it('writes off inspected boxes; a resolved item cannot be resolved again', async () => {
-    const f = await t.stockedItem(10);
-    const known = await toInspection(f.batchId, f.skuId, 4);
-    const unknown = await toInspection(null, f.skuId, 1);
-    assert.equal((await t.post(`/inspection/${known}/write-off`, t.adminToken)).status, 200);
-    assert.equal((await t.post(`/inspection/${unknown}/write-off`, t.adminToken)).status, 200);
-    assert.deepEqual(await batch(f.batchId), { sellable_qty: 10, inspection_qty: 0 });
-    assert.equal((await t.post(`/inspection/${known}/write-off`, t.adminToken)).status, 404);
-    assert.equal((await t.post(`/inspection/${known}/restore`, t.adminToken, {})).status, 404);
+describe('stock for Sales Reps', () => {
+  it('a rep sees only items with boxes free to order; others see everything', async () => {
+    const rep = await t.makeUser('REP');
+    const f = await t.stockedItem(3);
+    const listed = async (tok: string) => (await t.get(`/stock?manufacturer_id=${f.manufacturerId}`, tok)).body.some((s: any) => s.sku_id === f.skuId);
+    assert.equal(await listed(rep.token), true);
+    const { storeId } = await t.makeStore();
+    await t.placeOrder(rep.token, storeId, [{ sku_id: f.skuId, qty: 3 }]);   // all 3 reserved: nothing left to order
+    assert.equal(await listed(rep.token), false);
+    assert.equal(await listed(t.adminToken), true, 'the admins still see it');
   });
 });
 

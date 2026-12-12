@@ -1,8 +1,9 @@
 import type pg from 'pg';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { HttpError, audit, notFound, one, pool, rows, tx } from '../db.js';
+import { HttpError, audit, notFound, one, pool, rows, tx, queryFlag } from '../db.js';
 import { can, requireCap } from '../auth.js';
+import { overReservedSkus, reconcileReservations } from '../orders.js';
 
 /** Writes a ledger row and moves the batch's cached balance by the same amount. */
 export async function moveStock(c: pg.PoolClient, m: {
@@ -35,22 +36,26 @@ export async function stockRoutes(app: FastifyInstance) {
     requireCap(req, 'stock.view');
     const q = z.object({
       manufacturer_id: z.coerce.number().int().optional(),
+      item_group: z.string().trim().optional(),
       q: z.string().trim().optional(),
-      in_stock: z.coerce.boolean().optional(),
+      in_stock: queryFlag.optional(),
     }).parse(req.query);
     return rows(pool, `
       SELECT s.id AS sku_id, s.mrp, s.r1 IS NOT NULL AS rated, i.id AS item_id, i.name AS item, i.unit,
-             i.content, i.min_stock, m.name AS manufacturer,
+             i.content, i.item_group, i.min_stock, m.name AS manufacturer,
              st.physical_qty, st.reserved_qty, st.physical_qty - st.reserved_qty AS available_qty,
              st.expired_qty, st.inspection_qty,
              (i.min_stock IS NOT NULL AND st.physical_qty - st.reserved_qty < i.min_stock) AS low_stock
         FROM sku s JOIN sku_stock st ON st.sku_id = s.id
         JOIN item i ON i.id = s.item_id JOIN manufacturer m ON m.id = i.manufacturer_id
        WHERE ($1::int IS NULL OR i.manufacturer_id = $1)
-         AND ($2::text IS NULL OR i.name ILIKE '%' || $2 || '%')
+         AND ($2::text IS NULL OR i.name ILIKE '%' || $2 || '%' OR i.item_group ILIKE '%' || $2 || '%')
          AND ($3::boolean IS NOT TRUE OR st.physical_qty + st.expired_qty + st.inspection_qty > 0)
+         AND ($4::text IS NULL OR i.item_group = $4)
+         -- A Sales Rep sees only what can be ordered now: free boxes of rated, active items.
+         AND (NOT $5 OR (st.physical_qty - st.reserved_qty > 0 AND s.r1 IS NOT NULL AND i.active AND m.active))
        ORDER BY m.name, i.name, s.mrp
-       LIMIT 5000`, [q.manufacturer_id ?? null, q.q || null, q.in_stock ?? null]);
+       LIMIT 5000`, [q.manufacturer_id ?? null, q.q || null, q.in_stock ?? null, q.item_group || null, req.user.role === 'SALES_REP']);
   });
 
   app.get('/stock/skus/:id', async (req) => {
@@ -70,7 +75,7 @@ export async function stockRoutes(app: FastifyInstance) {
   });
 
   app.get('/batches/lookup', async (req) => {
-    requireCap(req, 'stock.view');
+    requireCap(req, 'stock.view', 'returns.receive');   // also when scanning returned boxes
     const { barcode } = z.object({ barcode: z.string().trim().min(1) }).parse(req.query);
     const b = await one(pool, `SELECT ${BATCH_COLUMNS} ${BATCH_JOINS} WHERE b.barcode = $1`, [barcode]);
     if (!b) throw notFound(`Barcode ${barcode}`);
@@ -119,9 +124,12 @@ export async function stockRoutes(app: FastifyInstance) {
         [b.batch_id, b.qty_change, b.reason, b.note, req.user.id]);
       await moveStock(c, { batchId: b.batch_id, bucket: 'SELLABLE', qty: b.qty_change, reason: 'ADJUSTMENT',
         refType: 'adjustment', refId: adj.id, note: `${b.reason}${b.note ? ': ' + b.note : ''}`, userId: req.user.id });
-      // From Milestone 2, reservations above remaining stock are cut back here (R14).
       await audit(c, req.user.id, 'ADJUST', 'batch', b.batch_id, b);
-      return adj;
+      // Less stock than is reserved: cut the newest orders (R14).
+      const reduced = b.qty_change < 0
+        ? await reconcileReservations(c, [(await one(c, 'SELECT sku_id FROM batch WHERE id = $1', [b.batch_id])).sku_id], req.user.id)
+        : [];
+      return { ...adj, orders_reduced: reduced };
     });
   });
 
@@ -136,11 +144,20 @@ export async function stockRoutes(app: FastifyInstance) {
   });
 
   // Expired batches still holding stock (R31): unsellable until written off.
-  app.get('/expired', async (req) => {
-    requireCap(req, 'stock.view');
-    return rows(pool, `SELECT ${BATCH_COLUMNS} ${BATCH_JOINS}
-                        WHERE batch_is_expired(b.expiry_month) AND b.sellable_qty > 0
-                        ORDER BY b.expiry_month, m.name, i.name`);
+  // Near expiry (Super Admin only): batches holding stock that expire within `days` (default: the
+  // near-expiry setting), soonest first. Batches already expired come first so they can be written off (R31).
+  app.get('/near-expiry', async (req) => {
+    requireCap(req, 'stock.adjust');
+    const q = z.object({ days: z.coerce.number().int().min(0).max(3650).optional() }).parse(req.query);
+    const days = q.days ?? Number((await one(pool, "SELECT value FROM setting WHERE key = 'near_expiry_days'"))?.value ?? 60);
+    const list = await rows(pool, `
+      SELECT ${BATCH_COLUMNS}, i.item_group,
+             ((b.expiry_month + interval '1 month')::date - (now() AT TIME ZONE 'Asia/Kolkata')::date) AS days_left
+        ${BATCH_JOINS}
+       WHERE b.sellable_qty > 0
+         AND (b.expiry_month + interval '1 month')::date - (now() AT TIME ZONE 'Asia/Kolkata')::date <= $1
+       ORDER BY b.expiry_month, m.name, i.name`, [days]);
+    return { days, batches: list };
   });
 
   app.post('/expired/:batchId/write-off', async (req) => {
@@ -158,61 +175,11 @@ export async function stockRoutes(app: FastifyInstance) {
     });
   });
 
-  // Pending inspection queue (R16, R37): Super Admin restores to sellable or writes off.
-  app.get('/inspection', async (req) => {
-    requireCap(req, 'stock.view');
-    const { status } = z.object({ status: z.enum(['PENDING', 'RESTORED', 'WRITTEN_OFF']).default('PENDING') }).parse(req.query);
-    return rows(pool, `
-      SELECT x.id, x.qty, x.source, x.source_ref, x.status, x.created_at, x.resolved_at, ru.full_name AS resolved_by,
-             x.batch_id, b.barcode, to_char(b.expiry_month, 'MM/YYYY') AS expiry, x.sku_id, s.mrp,
-             i.name AS item, m.name AS manufacturer
-        FROM inspection_item x JOIN sku s ON s.id = x.sku_id JOIN item i ON i.id = s.item_id
-        JOIN manufacturer m ON m.id = i.manufacturer_id LEFT JOIN batch b ON b.id = x.batch_id
-        LEFT JOIN app_user ru ON ru.id = x.resolved_by
-       WHERE x.status = $1 ORDER BY x.id DESC LIMIT 500`, [status]);
-  });
-
-  app.post('/inspection/:id/restore', async (req) => {
-    requireCap(req, 'inspection.manage');
-    const id = Number((req.params as any).id);
-    const { batch_id } = z.object({ batch_id: z.number().int().optional() }).parse(req.body ?? {});
-    return tx(async (c) => {
-      const x = await one(c, "SELECT * FROM inspection_item WHERE id = $1 AND status = 'PENDING' FOR UPDATE", [id]);
-      if (!x) throw notFound('Pending inspection item');
-      const targetId = x.batch_id ?? batch_id;
-      if (!targetId) throw new HttpError(400, 'Choose the batch to put this stock into');
-      const target = await one(c, 'SELECT sku_id, batch_is_expired(expiry_month) AS expired FROM batch WHERE id = $1', [targetId]);
-      if (!target || target.sku_id !== x.sku_id) throw new HttpError(400, 'The batch must be the same item and MRP');
-      if (target.expired) throw new HttpError(400, 'Cannot restore into an expired batch');
-      if (x.batch_id) {
-        await moveStock(c, { batchId: x.batch_id, bucket: 'INSPECTION', qty: -x.qty, reason: 'RESTORE',
-          refType: 'inspection', refId: id, userId: req.user.id });
-      }
-      await moveStock(c, { batchId: targetId, bucket: 'SELLABLE', qty: x.qty, reason: 'RESTORE',
-        refType: 'inspection', refId: id, userId: req.user.id });
-      await c.query("UPDATE inspection_item SET status = 'RESTORED', batch_id = $2, resolved_by = $3, resolved_at = now() WHERE id = $1",
-        [id, targetId, req.user.id]);
-      await audit(c, req.user.id, 'RESTORE', 'inspection_item', id, { batch_id: targetId });
-      return { ok: true };
-    });
-  });
-
-  app.post('/inspection/:id/write-off', async (req) => {
-    requireCap(req, 'inspection.manage');
-    const id = Number((req.params as any).id);
-    return tx(async (c) => {
-      const x = await one(c, "SELECT * FROM inspection_item WHERE id = $1 AND status = 'PENDING' FOR UPDATE", [id]);
-      if (!x) throw notFound('Pending inspection item');
-      // Unknown-barcode items never entered a batch, so only known batches have stock to remove.
-      if (x.batch_id) {
-        await moveStock(c, { batchId: x.batch_id, bucket: 'INSPECTION', qty: -x.qty, reason: 'WRITE_OFF',
-          refType: 'inspection', refId: id, userId: req.user.id });
-      }
-      await c.query("UPDATE inspection_item SET status = 'WRITTEN_OFF', resolved_by = $2, resolved_at = now() WHERE id = $1",
-        [id, req.user.id]);
-      await audit(c, req.user.id, 'WRITE_OFF', 'inspection_item', id);
-      return { ok: true };
-    });
+  // Runs nightly (see index.ts); also callable by a Super Admin. Batches that expired make
+  // physical stock drop, so reservations above it are cut (R31).
+  app.post('/jobs/reconcile', async (req) => {
+    requireCap(req, 'stock.adjust');
+    return tx(async (c) => ({ orders_reduced: await reconcileReservations(c, await overReservedSkus(c), req.user.id) }));
   });
 
   // Cached batch balances must equal the ledger sums.

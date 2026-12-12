@@ -27,7 +27,6 @@ export function Login({ onLogin }: { onLogin: () => void }) {
             <span />
             <button type="submit" disabled={busy || !username || !password}>{busy ? 'Signing in…' : 'Sign in'}</button>
           </div>
-          <p className="muted" style={{ fontSize: 12, marginBottom: 0 }}>Sales reps will sign in with a phone OTP (coming in Milestone 2).</p>
         </div>
       </form>
     </div>

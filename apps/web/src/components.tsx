@@ -1,29 +1,44 @@
 import { createContext, useContext, useEffect, useState, type InputHTMLAttributes, type ReactNode } from 'react';
-import { ApiError } from './api';
+import { ApiError, api, qs, useLoad } from './api';
 
 export type Cap =
   | 'users.manage' | 'settings.manage' | 'import'
-  | 'items.view' | 'items.manage' | 'rates.view' | 'rates.manage'
+  | 'items.view' | 'items.manage' | 'rates.view' | 'rates.manage' | 'rates.propose' | 'items.group'
   | 'stores.view' | 'stores.manage'
-  | 'stock.view' | 'stock.receive' | 'stock.adjust' | 'inspection.manage' | 'cost.view';
+  | 'stock.view' | 'stock.receive' | 'stock.adjust' | 'cost.view'
+  | 'orders.create' | 'orders.all' | 'orders.manage' | 'dispatch.plan' | 'dispatch.scan' | 'invoices.view'
+  | 'returns.record' | 'returns.receive' | 'reports.view' | 'reports.stock' | 'reports.commission' | 'dashboard.view';
 
 export interface Me {
-  user: { id: number; full_name: string; username: string; role: string; is_sales_rep: boolean; is_warehouse: boolean };
+  user: { id: number; full_name: string; username: string; role: string };
   caps: Cap[];
 }
 
 export const AuthContext = createContext<{ me: Me; logout: () => void }>(null!);
 export const useAuth = () => useContext(AuthContext);
+/** True on phone-width screens, where reps use the app (pages switch tables for cards). */
+export function useIsPhone() {
+  const query = '(max-width: 700px)';
+  const [phone, setPhone] = useState(() => window.matchMedia(query).matches);
+  useEffect(() => {
+    const m = window.matchMedia(query);
+    const onChange = () => setPhone(m.matches);
+    m.addEventListener('change', onChange);
+    return () => m.removeEventListener('change', onChange);
+  }, []);
+  return phone;
+}
+
 export const useCan = () => {
   const { me } = useAuth();
   return (cap: Cap) => me.caps.includes(cap);
 };
 
-export function Section({ title, actions, children, flush }: {
-  title: ReactNode; actions?: ReactNode; children: ReactNode; flush?: boolean;
+export function Section({ title, actions, children, flush, id }: {
+  title: ReactNode; actions?: ReactNode; children: ReactNode; flush?: boolean; id?: string;
 }) {
   return (
-    <div className="section">
+    <div className="section" id={id}>
       <h2><span>{title}</span><span className="spacer" />{actions}</h2>
       <div className={flush ? 'body flush' : 'body'}>{children}</div>
     </div>
@@ -99,6 +114,23 @@ export function NumberInput({ value, onChange, decimals = 0, className = 'num', 
   );
 }
 
+/** Item groups (e.g. "Double Egg") of one manufacturer, or of all; hidden when there are none. */
+export function GroupSelect({ manufacturerId, value, onChange }: {
+  manufacturerId: string | number | null; value: string; onChange: (v: string) => void;
+}) {
+  const { data } = useLoad(() => api(`/item-groups${qs({ manufacturer_id: manufacturerId })}`), [manufacturerId]);
+  const names = [...new Set<string>((data ?? []).map((g: any) => g.name))];
+  // A group from another manufacturer would match nothing, so drop it when the manufacturer changes.
+  useEffect(() => { if (data && value && !names.includes(value)) onChange(''); }, [data]);
+  if (names.length === 0) return null;
+  return (
+    <select value={value} onChange={(e) => onChange(e.target.value)}>
+      <option value="">All groups</option>
+      {names.map((n) => <option key={n} value={n}>{n}</option>)}
+    </select>
+  );
+}
+
 export function Empty({ children = 'Nothing to show' }: { children?: ReactNode }) {
   return <div className="empty">{children}</div>;
 }
@@ -108,13 +140,20 @@ export function Loading({ loading, error }: { loading: boolean; error?: string }
   return loading ? <div className="empty">Loading…</div> : null;
 }
 
+/** The five personas (R10); each user has exactly one. */
 export const ROLE_LABEL: Record<string, string> = {
-  SUPER_ADMIN: 'Super Admin', SALES_ADMIN: 'Sales Admin', EMPLOYEE: 'Employee',
+  SUPER_ADMIN: 'Super Admin', ADMIN: 'Admin', SALES_REP: 'Sales Rep', RECEIVING_AGENT: 'Receiving Agent', DELIVERY_AGENT: 'Delivery Agent',
+};
+export const ROLE_HELP: Record<string, string> = {
+  SUPER_ADMIN: 'Everything: users, settings, rates, all approvals, write-offs, commission report.',
+  ADMIN: 'Orders, stores, price proposals, item grouping, reports.',
+  SALES_REP: 'Talks to customers and takes orders; sees only their own.',
+  RECEIVING_AGENT: 'Receives trucks with cost (approved by a Super Admin) and handles returns.',
+  DELIVERY_AGENT: 'Plans the truck, loads it by barcode, closes it into invoices.',
 };
 
-export function roleText(u: { role: string; is_sales_rep: boolean; is_warehouse: boolean }) {
-  if (u.role !== 'EMPLOYEE') return ROLE_LABEL[u.role];
-  return [u.is_sales_rep && 'Sales Rep', u.is_warehouse && 'Warehouse'].filter(Boolean).join(' + ');
+export function roleText(u: { role: string }) {
+  return ROLE_LABEL[u.role] ?? u.role;
 }
 
 /** Two-step destructive button: asks for confirmation inline. */

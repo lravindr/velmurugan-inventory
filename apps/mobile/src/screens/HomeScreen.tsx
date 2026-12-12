@@ -9,12 +9,23 @@ export function HomeScreen() {
   const { me } = useAuth();
   const nav = useNavigation<any>();
   const { data: a, error, loading, reload } = useLoad(() => api('/alerts'), []);
+  const notes = useLoad(() => api<any[]>('/notifications'), []);
+  const unread = (notes.data ?? []).filter((n) => !n.read_at);
 
   return (
     <ScrollView style={s.screen} contentContainerStyle={s.pad} refreshControl={<RefreshControl refreshing={loading} onRefresh={reload} />}>
       <Text style={[s.title, { fontSize: 20 }]}>Hello, {me!.user.full_name}</Text>
       <Text style={[s.sub, { marginBottom: 14 }]}>{roleText(me!.user)}</Text>
       <ErrorText error={error} />
+      {unread.length > 0 && (
+        <Card style={{ borderLeftWidth: 5, borderLeftColor: C.bad }}>
+          <Text style={[s.title, { marginBottom: 6 }]}>Notifications ({unread.length})</Text>
+          {unread.slice(0, 5).map((n) => <Text key={n.id} style={{ marginBottom: 4 }}>• {n.message}</Text>)}
+          <Pressable onPress={async () => { await api('/notifications/read', {}); notes.reload(); }}>
+            <Text style={{ color: '#0b57d0', marginTop: 4 }}>Mark all read</Text>
+          </Pressable>
+        </Card>
+      )}
       {a && (
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
           <Tile value={num(a.total_boxes)} label="Boxes in stock" onPress={() => nav.navigate('Stock')} />
@@ -22,7 +33,6 @@ export function HomeScreen() {
           <Tile value={num(a.near_expiry.length)} label={`Expiring in ${a.near_expiry_days} days`} warn={a.near_expiry.length > 0} />
           <Tile value={num(a.low_stock.length)} label="Below minimum" warn={a.low_stock.length > 0} />
           <Tile value={num(a.expired_batches)} label="Expired batches" bad={a.expired_batches > 0} />
-          <Tile value={num(a.inspection_pending)} label="Pending inspection" warn={a.inspection_pending > 0} />
         </View>
       )}
       {a?.near_expiry.length > 0 && (

@@ -33,7 +33,7 @@ export function StoresScreen() {
         renderItem={({ item: x }) => (
           <Pressable style={s.listItem} onPress={() => nav.navigate('Store', { store: x, title: x.name })}>
             <Text style={s.title}>{x.name}</Text>
-            <Text style={s.sub}>{x.place || x.area} · {x.district} · R{x.rate_tier} · {x.distance}</Text>
+            <Text style={s.sub}>{x.area} · {x.district} · R{x.rate_tier} · {x.distance}</Text>
           </Pressable>
         )}
       />
@@ -59,7 +59,6 @@ export function StoreScreen() {
       <Card>
         <Text style={[s.title, { fontSize: 19, marginBottom: 8 }]}>{x.name}</Text>
         {!!x.address && <Row label="Address" value={x.address} />}
-        <Row label="Place" value={x.place || '—'} />
         <Row label="Area" value={x.area} />
         <Row label="District" value={x.district} />
         {!!x.pin && <Row label="PIN" value={x.pin} />}

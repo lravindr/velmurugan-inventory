@@ -1,44 +1,88 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api, fmtDate, num, qs, todayIso, useLoad } from '../api';
-import { Empty, ErrorBox, Loading, NumberInput, Section, useAction, useCan } from '../components';
+import { Empty, ErrorBox, Loading, NumberInput, Section, useAction, useAuth, useCan } from '../components';
 
-interface Line { item_id: string; mrp: string; expiry: string; qty: string; cost_per_box: string }
-const blankLine = (): Line => ({ item_id: '', mrp: '', expiry: '', qty: '', cost_per_box: '' });
+interface NewItem { name: string; unit: string; content: string; item_group: string }
+interface Line { item_id: string; new_item: NewItem | null; mrp: string; expiry: string; qty: string; cost_per_box: string }
+const blankLine = (): Line => ({ item_id: '', new_item: null, mrp: '', expiry: '', qty: '', cost_per_box: '' });
+const NEW = 'new';
+// Expiry is picked from this month up to 24 months ahead: food products don't keep longer (R30).
+const EXPIRY_MONTHS = (() => {
+  const [y, m] = todayIso().slice(0, 7).split('-').map(Number);
+  return Array.from({ length: 25 }, (_, i) => {
+    const d = new Date(Date.UTC(y, m - 1 + i, 1));
+    return { value: d.toISOString().slice(0, 7), label: d.toLocaleString('en-IN', { month: 'short', year: 'numeric', timeZone: 'UTC' }) };
+  });
+})();
+const blankItem = (): NewItem => ({ name: '', unit: 'BOX', content: '', item_group: '' });
 
 export function Receive() {
   const can = useCan();
   const [date, setDate] = useState(todayIso());
   const [manufacturerId, setManufacturerId] = useState('');
+  const [newMfr, setNewMfr] = useState('');
+  const isNewMfr = manufacturerId === NEW;
+  const mfrChosen = isNewMfr ? !!newMfr.trim() : !!manufacturerId;
   const [vehicle, setVehicle] = useState('');
   const [supInv, setSupInv] = useState('');
   const [supInvDate, setSupInvDate] = useState('');
   const [lines, setLines] = useState<Line[]>([blankLine()]);
   const [saved, setSaved] = useState<any>(null);
   const { busy, error, run, setError } = useAction();
+  // The truck being unloaded (R11e): its header is fixed once the first part is sent; parts follow until "Truck done".
+  const [truckId, setTruckId] = useState<number | null>(null);
+  const trucks = useLoad(() => api<any[]>('/trucks'), []);
+  const truck = trucks.data?.find((t: any) => t.id === truckId);
+  const continueTruck = (t: any) => {
+    setTruckId(t.id); setDate(String(t.receipt_date).slice(0, 10)); setVehicle(t.vehicle_no);
+    setManufacturerId(t.manufacturer_id ? String(t.manufacturer_id) : NEW); setNewMfr(t.new_manufacturer ? t.manufacturer : '');
+    setSupInv(t.supplier_invoice_no ?? ''); setSupInvDate(t.supplier_invoice_date ? String(t.supplier_invoice_date).slice(0, 10) : '');
+    setLines([t.manufacturer_id ? blankLine() : { ...blankLine(), new_item: blankItem() }]); setSaved(null);
+  };
+  // A new manufacturer exists once the truck's first part is approved: its items can then be picked on later lines.
+  useEffect(() => { if (truck?.manufacturer_id && manufacturerId === NEW) setManufacturerId(String(truck.manufacturer_id)); }, [truck?.manufacturer_id]);
+  const resetTruck = () => {
+    setTruckId(null); setVehicle(''); setManufacturerId(''); setNewMfr(''); setSupInv(''); setSupInvDate(''); setDate(todayIso()); setLines([blankLine()]);
+  };
 
   const { data: manufacturers } = useLoad(() => api('/manufacturers'), []);
   const { data: items } = useLoad(
-    () => (manufacturerId ? api(`/items${qs({ manufacturer_id: manufacturerId })}`) : Promise.resolve([])), [manufacturerId]);
+    () => (manufacturerId && !isNewMfr ? api(`/items${qs({ manufacturer_id: manufacturerId })}`) : Promise.resolve([])), [manufacturerId]);
   const receipts = useLoad(() => api('/receipts'), []);
+  const waiting = useLoad(() => api('/receipt-requests'), []);
   const itemById = useMemo(() => new Map((items ?? []).map((i: any) => [String(i.id), i])), [items]);
 
+  // A new item goes into the first untouched line, or a line of its own.
+  const addNewItem = () => setLines((ls) => {
+    const blank = ls.findIndex((l) => !l.item_id && !l.new_item && !l.mrp && !l.qty);
+    return blank >= 0 ? ls.map((l, i) => (i === blank ? { ...l, new_item: blankItem() } : l)) : [...ls, { ...blankLine(), new_item: blankItem() }];
+  });
   const setLine = (n: number, patch: Partial<Line>) => setLines((ls) => ls.map((l, i) => (i === n ? { ...l, ...patch } : l)));
   const totalBoxes = lines.reduce((s, l) => s + (Number(l.qty) || 0), 0);
 
-  const save = async () => {
-    const bad = lines.findIndex((l) => !l.item_id || !l.mrp || !l.expiry || !(Number(l.qty) > 0));
-    if (bad >= 0) return setError(new Error(`Line ${bad + 1}: choose item, MRP, expiry and quantity`));
-    const result = await run(() => api('/receipts', { body: {
-      receipt_date: date, manufacturer_id: Number(manufacturerId), vehicle_no: vehicle,
-      supplier_invoice_no: supInv || null, supplier_invoice_date: supInvDate || null,
-      lines: lines.map((l) => ({ item_id: Number(l.item_id), mrp: Number(l.mrp), expiry: l.expiry, qty: Number(l.qty),
-        cost_per_box: l.cost_per_box === '' ? null : Number(l.cost_per_box) })),
-    } }));
+  // Sends the lines on screen as one part of the truck; with `done`, it also closes the truck (R11e).
+  const send = async (done: boolean) => {
+    const filled = lines.filter((l) => l.item_id || l.new_item?.name.trim() || l.qty || l.mrp);
+    const bad = filled.findIndex((l) => !(l.new_item ? l.new_item.name.trim() : l.item_id)
+      || !l.mrp || !l.expiry || !(Number(l.qty) > 0) || l.cost_per_box === '');
+    if (bad >= 0) return setError(new Error(`Line ${lines.indexOf(filled[bad]) + 1}: choose item (or name the new item), MRP, expiry, boxes and cost per box`));
+    if (!done && filled.length === 0) return setError(new Error('Add the lines to send'));
+    const body = { lines: filled.map((l) => ({ ...(l.new_item ? { new_item: l.new_item } : { item_id: Number(l.item_id) }), mrp: Number(l.mrp),
+      expiry: l.expiry, qty: Number(l.qty), cost_per_box: Number(l.cost_per_box) })) };
+    const result = await run(async () => {
+      // The first send creates the truck (vehicle + date); the same vehicle and date again continues it.
+      const id = truckId ?? (await api<any>('/trucks', { body: {
+        receipt_date: date, ...(isNewMfr ? { new_manufacturer: { name: newMfr } } : { manufacturer_id: Number(manufacturerId) }), vehicle_no: vehicle,
+        supplier_invoice_no: supInv || null, supplier_invoice_date: supInvDate || null } })).id;
+      setTruckId(id);
+      const r = await api<any>(`/trucks/${id}/${done ? 'done' : 'parts'}`, { body: body.lines.length || !done ? body : {} });
+      return { ...r, done, boxes: body.lines.reduce((t, l) => t + l.qty, 0) };
+    });
     if (result) {
       setSaved(result);
-      setLines([blankLine()]); setVehicle(''); setSupInv(''); setSupInvDate('');
-      receipts.reload();
+      if (done) resetTruck(); else setLines([isNewMfr && !truck?.manufacturer_id ? { ...blankLine(), new_item: blankItem() } : blankLine()]);
+      trucks.reload(); receipts.reload(); waiting.reload();
     }
   };
 
@@ -46,24 +90,47 @@ export function Receive() {
     <>
       {saved && (
         <div className="notice no-print">
-          Saved <b>{saved.receipt_no}</b> — {saved.batches.length} batch(es), barcodes {saved.batches.map((b: any) => b.barcode).join(', ')}.{' '}
-          <Link className="btn" to={`/receipts/${saved.id}/labels`}>Print labels</Link>
-          {saved.batches.some((b: any) => b.needs_rates) && <> · Some MRPs are new and need rates before they can be ordered.</>}
+          {saved.deleted ? 'Nothing was received on that truck, so it was discarded.'
+            : saved.done ? <>Truck done.{saved.last_part?.pending && ' The last lines were sent for approval.'} It is no longer open for more boxes.</>
+            : saved.pending ? <>Sent {num(saved.boxes)} box(es) for approval. Keep unloading: send more lines, or click <b>Truck done</b> when the truck is empty.
+                Labels print once a Super Admin approves.</>
+            : saved.receipt_no ? <>Put {num(saved.boxes)} box(es) into stock on <b>{saved.receipt_no}</b>.{' '}
+                <Link className="btn" to={`/receipts/${saved.id}/labels`}>Print labels</Link></> : null}
+        </div>
+      )}
+      {!truckId && trucks.data && trucks.data.length > 0 && (
+        <div className="notice no-print">
+          Still unloading: {trucks.data.map((t: any) => (
+            <button key={t.id} className="small" style={{ marginLeft: 6 }} onClick={() => continueTruck(t)}>
+              Continue {t.vehicle_no} · {t.manufacturer} · {fmtDate(String(t.receipt_date).slice(0, 10))}</button>
+          ))}
         </div>
       )}
       <Section title="Receive stock">
         <ErrorBox error={error} />
         <div className="form" style={{ gridTemplateColumns: '140px 1fr 140px 1fr', maxWidth: 900 }}>
-          <label>Date</label><input type="date" value={date} max={todayIso()} onChange={(e) => setDate(e.target.value)} />
+          <label>Date</label><input type="date" value={date} max={todayIso()} disabled={!!truckId} onChange={(e) => setDate(e.target.value)} />
           <label>Manufacturer</label>
-          <select value={manufacturerId} onChange={(e) => { setManufacturerId(e.target.value); setLines([blankLine()]); }}>
-            <option value="">Choose…</option>
-            {manufacturers?.filter((m: any) => m.active).map((m: any) => <option key={m.id} value={m.id}>{m.name}</option>)}
-          </select>
-          <label>Vehicle no.</label><input value={vehicle} onChange={(e) => setVehicle(e.target.value.toUpperCase())} placeholder="TN29AB1234" />
+          {truckId ? <span className="row"><b>{truck?.manufacturer ?? newMfr}</b>{isNewMfr && <span className="tag warn">new</span>}</span>
+          : isNewMfr ? (
+            <span className="row">
+              <input value={newMfr} onChange={(e) => setNewMfr(e.target.value.toUpperCase())} placeholder="New manufacturer name" autoFocus style={{ flex: 1 }} />
+              <span className="tag warn">new</span>
+              <button className="small link" onClick={() => { setManufacturerId(''); setNewMfr(''); setLines([blankLine()]); }}>pick existing</button>
+            </span>
+          ) : (
+          <span className="row">
+            <select value={manufacturerId} onChange={(e) => { setManufacturerId(e.target.value); setLines([blankLine()]); }} style={{ flex: 1 }}>
+              <option value="">Choose…</option>
+              {manufacturers?.filter((m: any) => m.active).map((m: any) => <option key={m.id} value={m.id}>{m.name}</option>)}
+            </select>
+            <button className="small secondary" onClick={() => { setManufacturerId(NEW); setLines([{ ...blankLine(), new_item: blankItem() }]); }}>+ New manufacturer</button>
+          </span>
+          )}
+          <label>Vehicle no.</label><input value={vehicle} disabled={!!truckId} onChange={(e) => setVehicle(e.target.value.toUpperCase())} placeholder="TN29AB1234" />
           <span /><span />
-          <label>Supplier invoice</label><input value={supInv} onChange={(e) => setSupInv(e.target.value)} placeholder="optional" />
-          <label>Invoice date</label><input type="date" value={supInvDate} onChange={(e) => setSupInvDate(e.target.value)} />
+          <label>Supplier invoice</label><input value={supInv} disabled={!!truckId} onChange={(e) => setSupInv(e.target.value)} placeholder="optional" />
+          <label>Invoice date</label><input type="date" value={supInvDate} disabled={!!truckId} onChange={(e) => setSupInvDate(e.target.value)} />
         </div>
 
         {manufacturerId && (
@@ -71,7 +138,7 @@ export function Receive() {
             <table className="grid">
               <thead><tr>
                 <th>#</th><th>Item</th><th>Unit</th><th className="n">MRP</th><th>Expiry (month)</th><th className="n">Boxes</th>
-                {can('cost.view') && <th className="n">Cost / box</th>}<th />
+                <th className="n">Cost / box *</th><th />
               </tr></thead>
               <tbody>
                 {lines.map((l, n) => {
@@ -80,21 +147,40 @@ export function Receive() {
                     <tr key={n}>
                       <td>{n + 1}</td>
                       <td>
-                        <select value={l.item_id} onChange={(e) => setLine(n, { item_id: e.target.value, mrp: '' })} style={{ width: 260 }}>
-                          <option value="">Choose item…</option>
-                          {items?.filter((i: any) => i.active).map((i: any) => <option key={i.id} value={i.id}>{i.name}</option>)}
-                        </select>
+                        {l.new_item ? (
+                          <div style={{ display: "flex", flexDirection: "column", gap: 4, width: 260 }}>
+                            <input value={l.new_item.name} placeholder="New item name" autoFocus={!isNewMfr}
+                              onChange={(e) => setLine(n, { new_item: { ...l.new_item!, name: e.target.value } })} />
+                            <span><span className="tag warn">new item</span>{' '}
+                              {!isNewMfr && <button className="small link" onClick={() => setLine(n, { new_item: null, item_id: '' })}>pick existing</button>}</span>
+                          </div>
+                        ) : (
+                          <select value={l.item_id} style={{ width: 260 }} onChange={(e) => setLine(n, { item_id: e.target.value, mrp: '' })}>
+                            <option value="">Choose item…</option>
+                            {items?.filter((i: any) => i.active).map((i: any) => <option key={i.id} value={i.id}>{i.name}</option>)}
+                          </select>
+                        )}
                       </td>
-                      <td>{item ? `${item.unit} (${item.content})` : ''}</td>
+                      <td>{l.new_item ? (
+                        <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                          <input value={l.new_item.unit} placeholder="BOX" style={{ width: 90 }}
+                            onChange={(e) => setLine(n, { new_item: { ...l.new_item!, unit: e.target.value } })} />
+                          <input value={l.new_item.content} placeholder="12 JAR" style={{ width: 90 }}
+                            onChange={(e) => setLine(n, { new_item: { ...l.new_item!, content: e.target.value } })} />
+                        </div>
+                      ) : item ? `${item.unit} (${item.content})` : ''}</td>
                       <td className="n">
                         <NumberInput decimals={2} list={`mrps-${n}`} value={l.mrp} onChange={(v) => setLine(n, { mrp: v })} />
                         <datalist id={`mrps-${n}`}>{item?.skus.map((s: any) => <option key={s.id} value={s.mrp} />)}</datalist>
                         {item && l.mrp && !item.skus.some((s: any) => s.mrp === Number(l.mrp)) && <div><span className="tag warn">new MRP</span></div>}
                       </td>
-                      <td><input type="month" value={l.expiry} min={todayIso().slice(0, 7)} onChange={(e) => setLine(n, { expiry: e.target.value })} /></td>
+                      <td><select value={l.expiry} onChange={(e) => setLine(n, { expiry: e.target.value })}>
+                        <option value="">Month…</option>
+                        {EXPIRY_MONTHS.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
+                      </select></td>
                       <td className="n"><NumberInput value={l.qty} onChange={(v) => setLine(n, { qty: v })} /></td>
-                      {can('cost.view') && <td className="n"><NumberInput decimals={2} value={l.cost_per_box}
-                        onChange={(v) => setLine(n, { cost_per_box: v })} placeholder="optional" /></td>}
+                      <td className="n"><NumberInput decimals={2} value={l.cost_per_box}
+                        onChange={(v) => setLine(n, { cost_per_box: v })} placeholder="₹ per box" /></td>
                       <td>{lines.length > 1 && <button className="small danger" onClick={() => setLines((ls) => ls.filter((_, i) => i !== n))}>Remove</button>}</td>
                     </tr>
                   );
@@ -103,14 +189,36 @@ export function Receive() {
             </table>
           </div>
         )}
+        {truck && truck.parts.length > 0 && (
+          <div className="table-wrap" style={{ marginTop: 10 }}>
+            <table className="grid">
+              <thead><tr><th>Part</th><th>Sent</th><th className="n">Lines</th><th className="n">Boxes</th><th>Status</th></tr></thead>
+              <tbody>{truck.parts.map((p: any, i: number) => (
+                <tr key={p.id}><td>{i + 1}</td><td>{fmtDate(String(p.requested_at).slice(0, 10))}</td><td className="n">{p.lines}</td><td className="n">{num(p.boxes)}</td>
+                  <td><span className={'tag ' + (p.status === 'APPROVED' ? 'ok' : p.status === 'PENDING' ? 'warn' : 'bad')}>{p.status.toLowerCase()}</span>
+                    {p.reject_reason && <span className="muted"> · {p.reject_reason}</span>}
+                    {p.status === 'APPROVED' && truck.receipt_id && <> · <Link to={`/receipts/${truck.receipt_id}/labels?part=${p.id}`}>Labels</Link></>}</td></tr>
+              ))}</tbody>
+            </table>
+          </div>
+        )}
+        <p className="muted" style={{ marginBottom: 0 }}>
+          Unloading takes time? Send the boxes a customer is waiting for now with <b>Send for approval</b>, keep unloading and send more;
+          click <b>Truck done</b> when the truck is empty. All parts go on the truck's one receipt.
+          {!can('items.manage') && ' A Super Admin approves each part before its stock can be ordered. New items get their group from an Admin later.'}</p>
         <div className="toolbar" style={{ marginTop: 10 }}>
-          <button className="secondary" disabled={!manufacturerId} onClick={() => setLines((ls) => [...ls, blankLine()])}>+ Add line</button>
+          {!isNewMfr && <button className="secondary" disabled={!manufacturerId} onClick={() => setLines((ls) => [...ls, blankLine()])}>+ Add line</button>}
+          <button className="secondary" disabled={!manufacturerId} onClick={addNewItem}>+ New item</button>
           <span className="grow" />
           <span>Total boxes: <b>{totalBoxes}</b></span>
-          <button disabled={busy || !manufacturerId || !vehicle} onClick={save}>{busy ? 'Saving…' : 'Save receipt'}</button>
+          {(!mfrChosen || !vehicle) && <span className="muted">Enter the {!mfrChosen ? 'manufacturer' : 'vehicle number'} to start</span>}
+          <button disabled={busy || !mfrChosen || !vehicle} onClick={() => send(false)}>{busy ? 'Sending…' : can('items.manage') ? 'Put into stock' : 'Send for approval'}</button>
+          <button className="secondary" disabled={busy || !mfrChosen || !vehicle} onClick={() => send(true)}
+            title="Sends any lines on screen and closes the truck">Truck done</button>
         </div>
-        {!can('cost.view') && <p className="muted" style={{ margin: 0 }}>Cost per box is entered by admins later.</p>}
       </Section>
+
+      {waiting.data && waiting.data.length > 0 && <WaitingReceipts list={waiting.data} onChange={waiting.reload} />}
 
       <Section title="Recent receipts" flush>
         <Loading loading={receipts.loading && !receipts.data} error={receipts.error} />
@@ -134,5 +242,37 @@ export function Receive() {
         ))}
       </Section>
     </>
+  );
+}
+
+/** Receipts waiting for a Super Admin (R11b). */
+function WaitingReceipts({ list, onChange }: { list: any[]; onChange: () => void }) {
+  const { me } = useAuth();
+  const can = useCan();
+  const { busy, error, run } = useAction();
+  const withdraw = async (id: number) => { if (await run(() => api(`/receipt-requests/${id}/withdraw`, { body: {} }))) onChange(); };
+  return (
+    <Section title="Waiting for approval" flush>
+      <ErrorBox error={error} />
+      <div className="table-wrap">
+        <table className="grid">
+          <thead><tr><th>Entered</th><th>By</th><th>Manufacturer</th><th>Vehicle</th><th>New items</th><th className="n">Boxes</th><th /></tr></thead>
+          <tbody>
+            {list.map((r) => (
+              <tr key={r.id}>
+                <td>{fmtDate(r.payload.receipt_date)}</td><td>{r.requested_by}</td><td>{r.manufacturer}</td><td>{r.payload.vehicle_no}</td>
+                <td>{r.payload.lines.filter((l: any) => l.new_item).map((l: any) => l.new_item.name).join(', ')}</td>
+                <td className="n">{num(r.payload.lines.reduce((s: number, l: any) => s + l.qty, 0))}</td>
+                <td className="row">
+                  {can('items.manage') && <Link className="btn small" to="/rate-approvals">Review</Link>}
+                  {r.requested_by_id === me.user.id &&
+                    <button className="small secondary" disabled={busy} onClick={() => withdraw(r.id)}>Withdraw</button>}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </Section>
   );
 }

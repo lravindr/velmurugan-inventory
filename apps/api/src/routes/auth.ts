@@ -11,8 +11,7 @@ export async function publicAuthRoutes(app: FastifyInstance) {
       username: z.string().trim().min(1), password: z.string().min(1), mobile: z.boolean().optional(),
     }).parse(req.body);
     const user = await one(pool,
-      'SELECT id, password_hash, active, is_sales_rep, is_warehouse, role FROM app_user WHERE lower(username) = lower($1)', [username]);
-    // Sales-rep-only users sign in with phone OTP (Milestone 2), so they have no password.
+      'SELECT id, password_hash, active, role FROM app_user WHERE lower(username) = lower($1)', [username]);
     if (!user || !user.active || !user.password_hash || !bcrypt.compareSync(password, user.password_hash)) {
       throw new HttpError(401, 'Wrong username or password');
     }

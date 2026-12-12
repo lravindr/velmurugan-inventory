@@ -95,6 +95,14 @@ describe('item and price-list import', () => {
     assert.deepEqual(s, { r1: 2600, content: '24 BOX' });
   });
 
+  it('keeps an item\'s group when the re-imported row leaves the group blank', async () => {
+    await t.sql("UPDATE item SET item_group = 'Smiley' WHERE name = '10 Smiley box'");
+    await t.csv('/import/items', t.adminToken, [ITEMS, '11 Kamco,10 Smiley box,BOX,24 BOX,,,300,2600,2500,2500'].join('\n'));
+    assert.deepEqual(await t.sql("SELECT item_group FROM item WHERE name = '10 Smiley box'"), [{ item_group: 'Smiley' }]);
+    await t.csv('/import/items', t.adminToken, [ITEMS, '11 Kamco,10 Smiley box,BOX,24 BOX,Smiley Box,,300,2600,2500,2500'].join('\n'));
+    assert.deepEqual(await t.sql("SELECT item_group FROM item WHERE name = '10 Smiley box'"), [{ item_group: 'Smiley Box' }]);
+  });
+
   it('rejects non-numbers, rates out of order and incomplete rates, importing nothing', async () => {
     const before = await count('item');
     const r = await t.csv('/import/items', t.adminToken, [ITEMS,
@@ -164,6 +172,6 @@ describe('opening stock import', () => {
 
   it('records each import in the activity log', async () => {
     const rows = await t.sql("SELECT entity, details->>'rows' AS rows FROM audit_log WHERE action = 'IMPORT' ORDER BY id");
-    assert.deepEqual(rows.map((r) => r.entity), ['stores', 'stores', 'stores', 'items', 'items', 'items', 'opening-stock']);
+    assert.deepEqual(rows.map((r) => r.entity), ['stores', 'stores', 'stores', 'items', 'items', 'items', 'items', 'items', 'opening-stock']);
   });
 });

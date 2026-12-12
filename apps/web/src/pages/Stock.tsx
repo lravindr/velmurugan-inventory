@@ -1,9 +1,13 @@
 import { useState, type FormEvent } from 'react';
 import { api, fmtDate, fmtDateTime, money, num, qs, useLoad } from '../api';
-import { Empty, ErrorBox, Loading, Modal, NumberInput, Section, useAction, useCan } from '../components';
+import { Empty, ErrorBox, GroupSelect, Loading, Modal, NumberInput, Section, useAction, useAuth, useCan } from '../components';
 
 export function Stock() {
+  // A Sales Rep sees only what they can order now (free boxes of active items), without the stock-keeping detail.
+  const { me } = useAuth();
+  const repView = me.user.role === 'SALES_REP';
   const [manufacturerId, setManufacturerId] = useState('');
+  const [group, setGroup] = useState('');
   const [q, setQ] = useState('');
   const [inStock, setInStock] = useState(true);
   const [skuId, setSkuId] = useState<number | null>(null);
@@ -13,7 +17,7 @@ export function Stock() {
 
   const { data: manufacturers } = useLoad(() => api('/manufacturers'), []);
   const { data: stock, loading, error } = useLoad(
-    () => api(`/stock${qs({ manufacturer_id: manufacturerId, q, in_stock: inStock })}`), [manufacturerId, q, inStock]);
+    () => api(`/stock${qs({ manufacturer_id: manufacturerId, item_group: group, q, in_stock: inStock })}`), [manufacturerId, group, q, inStock]);
 
   const findBarcode = async (e: FormEvent) => {
     e.preventDefault();
@@ -34,28 +38,29 @@ export function Stock() {
             <option value="">All manufacturers</option>
             {manufacturers?.map((m: any) => <option key={m.id} value={m.id}>{m.name}</option>)}
           </select>
+          <GroupSelect manufacturerId={manufacturerId} value={group} onChange={setGroup} />
           <input placeholder="Search item" value={q} onChange={(e) => setQ(e.target.value)} />
-          <label className="row"><input type="checkbox" checked={inStock} onChange={(e) => setInStock(e.target.checked)} /> Only with stock</label>
+          {!repView && <label className="row"><input type="checkbox" checked={inStock} onChange={(e) => setInStock(e.target.checked)} /> Only with stock</label>}
           <span className="grow" />
-          <span className="muted">Available = Physical − Reserved. Expired stock is not counted as physical.</span>
+          <span className="muted">{repView ? 'Items you can order now: boxes free to reserve.' : 'Available = Physical − Reserved. Expired stock is not counted as physical.'}</span>
         </div>
         <Loading loading={loading && !stock} error={error} />
         {stock && (stock.length === 0 ? <Empty /> : (
           <div className="table-wrap">
             <table className="grid">
               <thead><tr>
-                <th>Company</th><th>Item</th><th>Unit</th><th className="n">MRP</th><th>Rates</th>
-                <th className="n">Physical</th><th className="n">Reserved</th><th className="n">Available</th>
-                <th className="n">Expired</th><th className="n">Inspection</th>
+                <th>Company</th><th>Group</th><th>Item</th><th>Unit</th><th className="n">MRP</th>
+                {!repView && <><th>Rates</th><th className="n">Physical</th><th className="n">Reserved</th></>}<th className="n">Available</th>
+                {!repView && <th className="n">Expired</th>}
               </tr></thead>
               <tbody>
                 {stock.map((s: any) => (
-                  <tr key={s.sku_id} className={'click' + (s.low_stock ? ' pending' : '')} onClick={() => setSkuId(s.sku_id)}>
-                    <td>{s.manufacturer}</td><td>{s.item}</td><td>{s.unit} ({s.content})</td><td className="n">{num(s.mrp)}</td>
-                    <td>{s.rated ? <span className="tag ok">set</span> : <span className="tag warn">not set</span>}</td>
-                    <td className="n">{num(s.physical_qty)}</td><td className="n">{num(s.reserved_qty)}</td>
-                    <td className="n"><b>{num(s.available_qty)}</b>{s.low_stock && <span className="tag warn" style={{ marginLeft: 4 }}>low</span>}</td>
-                    <td className="n">{s.expired_qty ? num(s.expired_qty) : ''}</td><td className="n">{s.inspection_qty ? num(s.inspection_qty) : ''}</td>
+                  <tr key={s.sku_id} className={repView ? '' : 'click' + (s.low_stock ? ' pending' : '')} onClick={() => !repView && setSkuId(s.sku_id)}>
+                    <td>{s.manufacturer}</td><td>{s.item_group}</td><td>{s.item}</td><td>{s.unit} ({s.content})</td><td className="n">{num(s.mrp)}</td>
+                    {!repView && <><td>{s.rated ? <span className="tag ok">set</span> : <span className="tag warn">not set</span>}</td>
+                    <td className="n">{num(s.physical_qty)}</td><td className="n">{num(s.reserved_qty)}</td></>}
+                    <td className="n"><b>{num(s.available_qty)}</b>{!repView && s.low_stock && <span className="tag warn" style={{ marginLeft: 4 }}>low</span>}</td>
+                    {!repView && <td className="n">{s.expired_qty ? num(s.expired_qty) : ''}</td>}
                   </tr>
                 ))}
               </tbody>
@@ -80,14 +85,13 @@ function SkuBatches({ skuId, onClose, onLedger }: { skuId: number; onClose: () =
         <>
           <div className="row" style={{ marginBottom: 10 }}>
             <span>Physical <b>{num(data.physical_qty)}</b></span>·<span>Reserved <b>{num(data.reserved_qty)}</b></span>·
-            <span>Available <b>{num(data.available_qty)}</b></span>·<span>Expired <b>{num(data.expired_qty)}</b></span>·
-            <span>Inspection <b>{num(data.inspection_qty)}</b></span>
+            <span>Available <b>{num(data.available_qty)}</b></span>·<span>Expired <b>{num(data.expired_qty)}</b></span>
           </div>
           <div className="table-wrap">
             <table className="grid">
               <thead><tr>
                 <th>Barcode</th><th>Expiry</th><th>Receipt</th><th>Date</th><th>Vehicle</th>
-                <th className="n">Received</th><th className="n">Sellable</th><th className="n">Inspection</th>
+                <th className="n">Received</th><th className="n">Sellable</th>
                 {can('cost.view') && <th className="n">Cost/box</th>}<th />
               </tr></thead>
               <tbody>
@@ -95,7 +99,7 @@ function SkuBatches({ skuId, onClose, onLedger }: { skuId: number; onClose: () =
                   <tr key={b.id} className={b.expired ? 'pending' : b.sellable_qty > 0 ? 'ok' : 'inactive'}>
                     <td>{b.barcode}</td><td>{b.expiry} {b.expired && <span className="tag bad">expired</span>}</td>
                     <td>{b.receipt_no}</td><td>{fmtDate(b.receipt_date)}</td><td>{b.vehicle_no}</td>
-                    <td className="n">{num(b.received_qty)}</td><td className="n">{num(b.sellable_qty)}</td><td className="n">{b.inspection_qty ? num(b.inspection_qty) : ''}</td>
+                    <td className="n">{num(b.received_qty)}</td><td className="n">{num(b.sellable_qty)}</td>
                     {can('cost.view') && <td className="n">
                       {b.cost_per_box === null ? <span className="tag warn">none</span> : money(b.cost_per_box)}{' '}
                       <button className="small secondary" onClick={() => setEditCost(b)}>Edit</button>

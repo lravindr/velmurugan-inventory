@@ -1,36 +1,61 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { HttpError, one, pool } from './db.js';
 
-export type Role = 'SUPER_ADMIN' | 'SALES_ADMIN' | 'EMPLOYEE';
+export type Role = 'SUPER_ADMIN' | 'ADMIN' | 'SALES_REP' | 'RECEIVING_AGENT' | 'DELIVERY_AGENT';
 
 export interface SessionUser {
   id: number;
   full_name: string;
   username: string | null;
   role: Role;
-  is_sales_rep: boolean;
-  is_warehouse: boolean;
 }
 
-/** Capabilities from the role table in docs/business-rules.md. */
+/** Capabilities from the persona table in docs/business-rules.md (R10). */
 export type Cap =
   | 'users.manage' | 'settings.manage' | 'import'
-  | 'items.view' | 'items.manage' | 'rates.view' | 'rates.manage'
+  | 'items.view' | 'items.manage' | 'rates.view' | 'rates.manage' // rates.manage: set rates directly and approve proposals
+  | 'rates.propose'    // propose rate changes for a Super Admin to approve (R11a)
+  | 'items.group'      // set and change item groups (Admin, Super Admin)
   | 'stores.view' | 'stores.manage'
-  | 'stock.view' | 'stock.receive' | 'stock.adjust' | 'inspection.manage' | 'cost.view';
+  | 'stock.view' | 'stock.receive' | 'stock.adjust' | 'cost.view'
+  | 'orders.create'     // take orders (own orders only, unless orders.all)
+  | 'orders.all'        // see everyone's orders (Admin, Super Admin)
+  | 'orders.manage'     // order and sales reports across all reps (Admin, Super Admin)
+  | 'dispatch.plan'     // plan truck loads, close them, generate invoices
+  | 'dispatch.scan'     // scan boxes onto a truck
+  | 'invoices.view'
+  | 'returns.record'    // record a return against an invoice, cancel it before it arrives
+  | 'returns.receive'   // receive returned boxes (Good / Damaged-Expired), see returns
+  | 'reports.view'      // the Reports screen at all (Admin, Super Admin)
+  | 'dashboard.view'    // the Dashboard (Super Admin, Admin, Delivery Agent)
+  | 'reports.stock'     // stock reports
+  | 'reports.commission'; // sales-rep volume for commission (Super Admin)
 
 const ALL_CAPS: Cap[] = ['users.manage', 'settings.manage', 'import', 'items.view', 'items.manage',
-  'rates.view', 'rates.manage', 'stores.view', 'stores.manage', 'stock.view', 'stock.receive',
-  'stock.adjust', 'inspection.manage', 'cost.view'];
+  'rates.view', 'rates.manage', 'rates.propose', 'items.group', 'stores.view', 'stores.manage', 'stock.view', 'stock.receive',
+  'stock.adjust', 'cost.view', 'orders.create', 'orders.all', 'orders.manage', 'dispatch.plan', 'dispatch.scan', 'invoices.view',
+  'returns.record', 'returns.receive', 'reports.view', 'reports.stock', 'reports.commission', 'dashboard.view'];
+
+const PERSONA_CAPS: Record<Exclude<Role, 'SUPER_ADMIN'>, Cap[]> = {
+  // Everyone's orders, stores, price proposals, grouping, invoices, reports.
+  ADMIN: ['stores.manage', 'rates.view', 'rates.propose', 'items.group', 'cost.view', 'orders.create', 'orders.all', 'orders.manage',
+          'invoices.view', 'reports.view', 'reports.stock'],
+  // Talks to customers and takes orders (sees only their own); no Dashboard, Rate Update, Invoices or Reports.
+  SALES_REP: ['orders.create'],
+  // Receives trucks (with cost, approved by a Super Admin) and handles returns end to end.
+  // No Invoices screen: to record a return they look the invoice up from Returns (returns.record).
+  RECEIVING_AGENT: ['stock.receive', 'returns.record', 'returns.receive'],
+  // Plans the truck, loads it by barcode and closes it into invoices.
+  DELIVERY_AGENT: ['dispatch.plan', 'dispatch.scan', 'invoices.view'],
+};
 
 export function capsFor(u: SessionUser): Cap[] {
   if (u.role === 'SUPER_ADMIN') return ALL_CAPS;
-  const caps = new Set<Cap>(['items.view', 'stock.view', 'stores.view']);
-  if (u.role === 'SALES_ADMIN') {
-    for (const c of ['stores.manage', 'rates.view', 'cost.view'] as Cap[]) caps.add(c);
-  }
-  if (u.role === 'EMPLOYEE' && u.is_warehouse) caps.add('stock.receive');
-  return [...caps];
+  // The Receiving Agent has no Dashboard, Stores or Stock screens: they receive trucks and returns, nothing else.
+  // The Sales Rep has no Dashboard either; they start on Orders.
+  const base: Cap[] = u.role === 'RECEIVING_AGENT' ? ['items.view']
+    : u.role === 'SALES_REP' ? ['items.view', 'stock.view', 'stores.view'] : ['items.view', 'stock.view', 'stores.view', 'dashboard.view'];
+  return [...base, ...(PERSONA_CAPS[u.role] ?? [])];
 }
 
 declare module 'fastify' {
@@ -54,15 +79,16 @@ export async function loadSession(req: FastifyRequest, _reply: FastifyReply) {
   const sid = sessionId(req);
   if (!sid) throw new HttpError(401, 'Not signed in');
   const user = await one<SessionUser>(pool,
-    `SELECT u.id, u.full_name, u.username, u.role, u.is_sales_rep, u.is_warehouse
+    `SELECT u.id, u.full_name, u.username, u.role
        FROM user_session s JOIN app_user u ON u.id = s.user_id
       WHERE s.id = $1 AND s.expires_at > now() AND u.active`, [sid]);
   if (!user) throw new HttpError(401, 'Session expired, please sign in again');
   req.user = user;
 }
 
-export function requireCap(req: FastifyRequest, cap: Cap) {
-  if (!capsFor(req.user).includes(cap)) throw new HttpError(403, 'You do not have permission to do this');
+export function requireCap(req: FastifyRequest, cap: Cap, ...orCaps: Cap[]) {
+  const caps = capsFor(req.user);
+  if (![cap, ...orCaps].some((c) => caps.includes(c))) throw new HttpError(403, 'You do not have permission to do this');
 }
 
 export const can = (req: FastifyRequest, cap: Cap) => capsFor(req.user).includes(cap);

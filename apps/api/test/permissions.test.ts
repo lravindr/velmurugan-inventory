@@ -2,57 +2,79 @@ import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { month, startTestApp, today, type TestApp } from './helpers.js';
 
-// The role table in docs/business-rules.md, checked against the server (not just the UI).
+// The persona table in docs/business-rules.md (R10), checked against the server (not just the UI).
 let t: TestApp;
-let salesAdmin: Awaited<ReturnType<TestApp['makeUser']>>;
-let warehouse: Awaited<ReturnType<TestApp['makeUser']>>;
+let admin: Awaited<ReturnType<TestApp['makeUser']>>;
+let receiving: Awaited<ReturnType<TestApp['makeUser']>>;
+let delivery: Awaited<ReturnType<TestApp['makeUser']>>;
+let rep: Awaited<ReturnType<TestApp['makeUser']>>;
 let fixture: Awaited<ReturnType<TestApp['stockedItem']>>;
 let areaId: number;
 
 before(async () => {
   t = await startTestApp();
-  salesAdmin = await t.makeUser('SALES_ADMIN');
-  warehouse = await t.makeUser('WAREHOUSE');
+  admin = await t.makeUser('ADMIN');
+  receiving = await t.makeUser('RECEIVING');
+  delivery = await t.makeUser('DELIVERY');
+  rep = await t.makeUser('REP');
   fixture = await t.stockedItem(10);
   const d = await t.post('/districts', t.adminToken, { name: 'Dharmapuri' });
   areaId = (await t.post('/areas', t.adminToken, { district_id: d.body.id, name: 'Kadathur' })).body.id;
-  await t.sql("INSERT INTO inspection_item (sku_id, qty, source) VALUES ($1, 1, 'RETURN_UNKNOWN_BARCODE')", [fixture.skuId]);
 });
 after(async () => { await t.close(); });
 
 const store = () => ({ name: 'Perm Store', area_id: areaId, rate_tier: 1, distance: 'NEAR' });
+const caps = async (tok: string) => (await t.get('/auth/me', tok)).body.caps.sort();
+const BASE = ['dashboard.view', 'items.view', 'stock.view', 'stores.view'];
 
-describe('role capabilities reported to the apps', () => {
-  it('Sales Admin', async () => {
-    const caps = (await t.get('/auth/me', salesAdmin.token)).body.caps.sort();
-    assert.deepEqual(caps, ['cost.view', 'items.view', 'rates.view', 'stock.view', 'stores.manage', 'stores.view']);
+describe('persona capabilities reported to the apps (one persona per user)', () => {
+  it('Admin: everyone\'s orders, stores, price proposals, grouping, invoices, reports', async () => {
+    assert.deepEqual(await caps(admin.token), [...BASE, 'cost.view', 'invoices.view', 'items.group', 'orders.all', 'orders.create', 'orders.manage',
+      'rates.propose', 'rates.view', 'reports.stock', 'reports.view', 'stores.manage'].sort());
   });
-  it('Warehouse employee', async () => {
-    const caps = (await t.get('/auth/me', warehouse.token)).body.caps.sort();
-    assert.deepEqual(caps, ['items.view', 'stock.receive', 'stock.view', 'stores.view']);
+  it('Receiving Agent: receives stock, handles returns end to end', async () => {
+    assert.deepEqual(await caps(receiving.token), ['items.view', 'returns.receive', 'returns.record', 'stock.receive'].sort());
+    assert.equal((await t.get('/stock', receiving.token)).status, 403, 'no Stock screen');
+    assert.equal((await t.get('/receipts', receiving.token)).status, 200, 'but their receipts and labels');
+    assert.equal((await t.get('/stores', receiving.token)).status, 403, 'no Stores screen');
+    // No Invoices screen, but they can look an invoice up to record a return.
+    assert.equal((await t.get('/invoices?q=x', receiving.token)).status, 200);
+  });
+  it('Delivery Agent: plans, loads and closes trucks', async () => {
+    assert.deepEqual(await caps(delivery.token), [...BASE, 'dispatch.plan', 'dispatch.scan', 'invoices.view'].sort());
+  });
+  it('Sales Rep: takes orders; no Dashboard', async () => {
+    assert.deepEqual(await caps(rep.token), ['items.view', 'orders.create', 'stock.view', 'stores.view'].sort());
+    assert.equal((await t.get('/alerts', rep.token)).status, 403);
   });
 });
 
 describe('Super Admin only', () => {
   const cases: [string, (tok: string) => Promise<{ status: number }>][] = [
     ['list users', (tok) => t.get('/users', tok)],
-    ['create users', (tok) => t.post('/users', tok, { full_name: 'X', username: 'x1', password: 'secret12', role: 'SALES_ADMIN' })],
+    ['create users', (tok) => t.post('/users', tok, { full_name: 'X', username: 'x1', password: 'secret12', role: 'ADMIN' })],
     ['change settings', (tok) => t.put('/settings', tok, { company_name: 'HACKED' })],
     ['set rates', (tok) => t.put(`/skus/${fixture.skuId}/rates`, tok, { r1: 1, r2: 1, r3: 1 })],
+    ['approve rate changes', (tok) => t.post('/rate-requests/1/approve', tok, {})],
+    ['reject rate changes', (tok) => t.post('/rate-requests/1/reject', tok, { reason: 'no' })],
     ['create manufacturers', (tok) => t.post('/manufacturers', tok, { name: 'NOPE' })],
     ['create items', (tok) => t.post('/items', tok, { manufacturer_id: fixture.manufacturerId, name: 'Nope' })],
-    ['create MRPs', (tok) => t.post('/skus', tok, { item_id: fixture.itemId, mrp: 999 })],
+    ['edit or deactivate items', (tok) => t.put(`/items/${fixture.itemId}`, tok, { name: 'Nope', active: false })],
+    ['retire manufacturers', (tok) => t.put(`/manufacturers/${fixture.manufacturerId}`, tok, { active: false })],
+    ['approve receipts', (tok) => t.post('/receipt-requests/1/approve', tok, {})],
+    ['reject receipts', (tok) => t.post('/receipt-requests/1/reject', tok, { reason: 'no' })],
     ['adjust stock', (tok) => t.post('/adjustments', tok, { batch_id: fixture.batchId, qty_change: -1, reason: 'DAMAGED' })],
+    ['see near expiry', (tok) => t.get('/near-expiry', tok)],
     ['write off expired stock', (tok) => t.post(`/expired/${fixture.batchId}/write-off`, tok)],
-    ['restore inspection items', (tok) => t.post('/inspection/1/restore', tok, { batch_id: fixture.batchId })],
-    ['write off inspection items', (tok) => t.post('/inspection/1/write-off', tok)],
-    ['import CSV', (tok) => t.csv('/import/stores', tok, 'district,area,name,address,place,pin,mobile,gstin,rate_tier,distance\nA,B,C,,,,,,1,NEAR\n')],
+    ['import CSV', (tok) => t.csv('/import/stores', tok, 'district,area,name,address,pin,mobile,gstin,rate_tier,distance\nA,B,C,,,,,1,NEAR\n')],
     ['run the integrity check', (tok) => t.get('/integrity', tok)],
+    ['see the commission report', (tok) => t.get('/reports/rep-commission', tok)],
   ];
   for (const [what, run] of cases) {
-    it(`Sales Admin and Warehouse cannot ${what}`, async () => {
-      assert.equal((await run(salesAdmin.token)).status, 403, 'sales admin');
-      assert.equal((await run(warehouse.token)).status, 403, 'warehouse');
+    it(`no other persona can ${what}`, async () => {
+      for (const [who, u] of [['admin', admin], ['receiving', receiving], ['delivery', delivery], ['rep', rep]] as const) {
+        assert.equal((await run(u.token)).status, 403, who);
+      }
     });
   }
 
@@ -66,61 +88,76 @@ describe('Super Admin only', () => {
   });
 });
 
-describe('Sales Admin', () => {
-  it('can manage districts, areas and stores; Warehouse cannot', async () => {
-    assert.equal((await t.post('/stores', salesAdmin.token, store())).status, 200);
-    assert.equal((await t.post('/districts', salesAdmin.token, { name: 'Salem' })).status, 200);
-    assert.equal((await t.post('/stores', warehouse.token, store())).status, 403);
-    assert.equal((await t.post('/districts', warehouse.token, { name: 'Erode' })).status, 403);
+describe('Admin', () => {
+  it('manages districts, areas and stores; the agents cannot', async () => {
+    assert.equal((await t.post('/stores', admin.token, store())).status, 200);
+    assert.equal((await t.post('/districts', admin.token, { name: 'Salem' })).status, 200);
+    for (const u of [receiving, delivery, rep]) {
+      assert.equal((await t.post('/stores', u.token, store())).status, 403);
+      assert.equal((await t.post('/districts', u.token, { name: 'Erode' })).status, 403);
+    }
   });
 
-  it('can see rates and cost; Warehouse sees neither', async () => {
-    assert.equal((await t.get('/rates', salesAdmin.token)).status, 200);
-    assert.equal((await t.get('/rates', warehouse.token)).status, 403);
-
-    const asAdmin = await t.get(`/stock/skus/${fixture.skuId}`, salesAdmin.token);
-    const asWarehouse = await t.get(`/stock/skus/${fixture.skuId}`, warehouse.token);
-    assert.equal(asWarehouse.status, 200);
-    assert.equal(asAdmin.body.batches[0].cost_per_box, null, 'fixture batch has no cost, but the field is present');
-    assert.equal(asWarehouse.body.batches[0].cost_per_box, null);
-
-    const items = await t.get(`/items?manufacturer_id=${fixture.manufacturerId}`, warehouse.token);
-    assert.equal(items.body[0].skus[0].r1, null, 'rates hidden from warehouse in item list');
-    const itemsAdmin = await t.get(`/items?manufacturer_id=${fixture.manufacturerId}`, salesAdmin.token);
-    assert.equal(itemsAdmin.body[0].skus[0].r1, 2000);
+  it('sees rates and cost; the agents and reps see neither', async () => {
+    assert.equal((await t.get('/rates', admin.token)).status, 200);
+    const asAdmin = await t.get(`/stock/skus/${fixture.skuId}`, admin.token);
+    assert.equal(Number(asAdmin.body.batches[0].cost_per_box), 100);
+    assert.equal((await t.get(`/stock/skus/${fixture.skuId}`, receiving.token)).status, 403, 'no stock screens at all');
+    for (const u of [receiving, delivery, rep]) {
+      assert.equal((await t.get('/rates', u.token)).status, 403);
+      if (u !== receiving) assert.equal((await t.get(`/stock/skus/${fixture.skuId}`, u.token)).body.batches[0].cost_per_box, null);
+      const items = await t.get(`/items?manufacturer_id=${fixture.manufacturerId}`, u.token);
+      assert.equal(items.body[0].skus[0].r1, null, 'rates hidden in the item list');
+      assert.ok(!('stock_value' in (await t.get('/alerts', u.token)).body));
+    }
+    assert.ok('stock_value' in (await t.get('/alerts', admin.token)).body);
   });
 
-  it('cannot receive stock', async () => {
-    const r = await t.post('/receipts', salesAdmin.token, {
+  it("doesn't receive stock, plan trucks or handle returns", async () => {
+    const r = await t.post('/receipts', admin.token, {
       receipt_date: today(), manufacturer_id: fixture.manufacturerId, vehicle_no: 'X',
-      lines: [{ item_id: fixture.itemId, mrp: 150, expiry: month(6), qty: 1 }],
+      lines: [{ item_id: fixture.itemId, mrp: 150, expiry: month(6), qty: 1, cost_per_box: 1 }],
     });
     assert.equal(r.status, 403);
+    assert.equal((await t.get('/dispatch/overview', admin.token)).status, 403);
+    assert.equal((await t.get('/credit-notes', admin.token)).status, 403);
   });
 
-  it('only sees the stock value when allowed to see cost', async () => {
-    assert.ok('stock_value' in (await t.get('/alerts', salesAdmin.token)).body);
-    assert.ok(!('stock_value' in (await t.get('/alerts', warehouse.token)).body));
+  it('sets batch cost; the agents cannot', async () => {
+    assert.equal((await t.put(`/batches/${fixture.batchId}/cost`, receiving.token, { cost_per_box: 1 })).status, 403);
+    assert.equal((await t.put(`/batches/${fixture.batchId}/cost`, admin.token, { cost_per_box: 1500 })).status, 200);
   });
 });
 
-describe('Warehouse', () => {
-  it('can receive stock, but any cost it sends is dropped (cost is admin-only)', async () => {
-    const r = await t.post('/receipts', warehouse.token, {
+describe('Receiving Agent', () => {
+  it('receives stock with its cost, and it waits for a Super Admin', async () => {
+    const r = await t.post('/receipts', receiving.token, {
       receipt_date: today(), manufacturer_id: fixture.manufacturerId, vehicle_no: 'TN01',
       lines: [{ item_id: fixture.itemId, mrp: 150, expiry: month(6), qty: 5, cost_per_box: 999 }],
     });
-    assert.equal(r.status, 200);
-    const [b] = await t.sql('SELECT cost_per_box FROM batch WHERE id = $1', [r.body.batches[0].id]);
-    assert.equal(b.cost_per_box, null);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.pending, true);
   });
 
-  it('cannot set batch cost; Sales Admin can', async () => {
-    assert.equal((await t.put(`/batches/${fixture.batchId}/cost`, warehouse.token, { cost_per_box: 1 })).status, 403);
-    assert.equal((await t.put(`/batches/${fixture.batchId}/cost`, salesAdmin.token, { cost_per_box: 1500 })).status, 200);
+  it("can't plan or load trucks, or take orders", async () => {
+    assert.equal((await t.get('/dispatch/overview', receiving.token)).status, 403);
+    assert.equal((await t.get('/orders', receiving.token)).status, 403);
   });
 
   it('cannot read the activity log', async () => {
-    assert.deepEqual((await t.get('/audit', warehouse.token)).body, []);
+    assert.deepEqual((await t.get('/audit', receiving.token)).body, []);
+  });
+});
+
+describe('Delivery Agent', () => {
+  it("can't receive stock, handle returns or take orders", async () => {
+    const r = await t.post('/receipts', delivery.token, {
+      receipt_date: today(), manufacturer_id: fixture.manufacturerId, vehicle_no: 'TN01',
+      lines: [{ item_id: fixture.itemId, mrp: 150, expiry: month(6), qty: 5, cost_per_box: 1 }],
+    });
+    assert.equal(r.status, 403);
+    assert.equal((await t.get('/credit-notes', delivery.token)).status, 403);
+    assert.equal((await t.get('/orders', delivery.token)).status, 403);
+    assert.equal((await t.get('/dispatch/overview', delivery.token)).status, 200);
   });
 });

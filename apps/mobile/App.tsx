@@ -12,6 +12,7 @@ import { BatchScreen, SkuScreen, StockScreen } from './src/screens/StockScreens'
 import { ScanScreen } from './src/screens/ScanScreen';
 import { StoreScreen, StoresScreen } from './src/screens/StoreScreens';
 import { AccountScreen } from './src/screens/AccountScreen';
+import { BuildOrderScreen, OrderScreen, OrdersScreen, PickStoreScreen } from './src/screens/OrderScreens';
 
 const Stack = createNativeStackNavigator();
 const Tabs = createBottomTabNavigator();
@@ -33,6 +34,7 @@ function MainTabs() {
     <Tabs.Navigator screenOptions={{ ...bar, tabBarActiveTintColor: '#000', tabBarActiveBackgroundColor: C.yellow,
       tabBarStyle: { height: 62 }, tabBarLabelStyle: { fontSize: 12, fontWeight: '600' } }}>
       <Tabs.Screen name="Home" component={HomeScreen} options={{ title: 'VelMurugan', tabBarLabel: 'Home', tabBarIcon: icon('⌂') }} />
+      {can('orders.create') && <Tabs.Screen name="Orders" component={OrdersScreen} options={{ title: 'My orders', tabBarLabel: 'Orders', tabBarIcon: icon('✎') }} />}
       {can('stock.view') && <Tabs.Screen name="Stock" component={StockScreen} options={{ tabBarIcon: icon('▤') }} />}
       {can('stock.view') && <Tabs.Screen name="Scan" component={ScanScreen} options={{ title: 'Scan barcode', tabBarLabel: 'Scan', tabBarIcon: icon('▥') }} />}
       {can('stores.view') && <Tabs.Screen name="Stores" component={StoresScreen} options={{ tabBarIcon: icon('⌖') }} />}
@@ -54,6 +56,9 @@ function Root() {
           <Stack.Screen name="Sku" component={SkuScreen} options={({ route }: any) => ({ title: route.params.title })} />
           <Stack.Screen name="Batch" component={BatchScreen} options={({ route }: any) => ({ title: `Batch ${route.params.title}` })} />
           <Stack.Screen name="Store" component={StoreScreen} options={({ route }: any) => ({ title: route.params.title })} />
+          <Stack.Screen name="PickStore" component={PickStoreScreen} options={{ title: 'New order: choose store' }} />
+          <Stack.Screen name="BuildOrder" component={BuildOrderScreen} options={({ route }: any) => ({ title: route.params.title })} />
+          <Stack.Screen name="Order" component={OrderScreen} options={({ route }: any) => ({ title: route.params.title })} />
         </>
       )}
     </Stack.Navigator>

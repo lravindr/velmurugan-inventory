@@ -1,12 +1,12 @@
 # Business Rules (agreed with product owner)
 
 ## Stores (customers)
-0. **Store master.** Each store has: name, address, place/town, PIN, **district**,
-   **area** (a sub-region within the district), mobile, GSTIN (optional), **rate tier**
+0. **Store master.** Each store has: name, address, PIN, **district**,
+   **area** (the town/place within the district; there is no separate place field), mobile, GSTIN (optional), **rate tier**
    (1/2/3 → which of R1/R2/R3 it is billed at) and **distance** (Near/Far, used in rep
    reports). Districts and their areas are maintained as lists; every store belongs to
    exactly one district and one area. Orders, loads and reports filter by district → area.
-   No GPS/map location. Managed by Super Admin and Sales Admin; reps can only view
+   No GPS/map location. Managed by Super Admin and Admin; reps can only view
    (confirmed — reps cannot add stores).
 
 ## Stock & reservation
@@ -28,79 +28,151 @@
 4a. **Trucks are assigned by district.** A load is planned for a district and carries
     orders for that district's stores (a district has many stores). A truck carries only
     one district; a district can get several trucks on the same day. There is no fixed
-    schedule: the office decides each day which districts get trucks, based on pending
-    reserved orders.
+    schedule. The **Delivery Agent** chooses the district, then the **stores** to visit on
+    the trip; each chosen store's waiting orders go on the truck. The Delivery Agent loads
+    it, closes it and prints one invoice per store. Delivery itself (and payment) is
+    outside the system: its job ends when the truck is loaded and invoiced.
 5. **Truck capacity is judged by staff.** The system does not calculate fit; loading staff
-   choose what goes on each truck and the system records it.
+   choose what goes on each truck and the system records it. If fewer boxes are loaded than
+   ordered (e.g. a box found damaged), the invoice covers what was loaded and the rest stays
+   on the order, reserved, for the next truck.
 6. **Loaded = delivered.** Physical stock leaves (and the reservation is released) when
    goods are loaded and invoiced. No undelivered/re-delivery flow; any exception is
    handled as a normal sales return.
-7. **Batch = whatever is scanned.** Reservations are held at item + MRP level, not per
-   batch. At loading, staff scan any batch (barcode) of that item and MRP; stock is
-   deducted from the scanned batch. No expiry-based suggestion.
+7. **Same item + MRP = same product.** Reservations are held at item + MRP level, not per
+   batch, and reps see one product. The **Delivery Note** lists the barcodes to load for
+   each item + MRP, **oldest expiry first**. If a listed barcode can't be found, the
+   Delivery Agent scans another box of the same item + MRP; the system checks it (same
+   item + MRP, not expired, enough boxes not already on a truck) and records the swap.
+   Stock is deducted from the batch actually scanned. (R36a)
 
 ## Warehouse
 8. **Single warehouse, no bay/location tracking.**
-9. **Stock adjustments with a reason.** Authorised users record +/- quantity per batch with
-   a reason (Damaged, Expired, Count correction, …). Every adjustment is a stock-ledger
-   entry with user and timestamp.
+9. **No manual stock adjustments** (product owner, Dec 2026). Stock changes only through
+   approved receipts, truck loading, returns (good back to stock, damaged written off) and
+   the Super Admin's write-off of expired batches. Every change is a stock-ledger entry
+   with user and timestamp.
 
 ## Users & roles
-10. **Three user types:** Super Admin, Sales Admin, Employee. Each Employee has one or both
-    responsibilities: **Sales Rep** and **Warehouse**.
-11. **Rates and stock adjustments are Super Admin only.** Others can see rates but not
-    change them.
-12. **Sales Reps** can order for any customer but see only their own orders and reports.
-12a. **Any number of users per role.** There can be several Super Admins, Sales Admins,
-    Sales Reps and Warehouse staff. Sales Admins all share everything (no district
-    ownership). Concurrent work is safe: an order line can be on only one open load at a
-    time, stock changes are transactional, and every action records the user who did it.
-13. **Reps can edit or cancel their own submitted orders until any part is loaded.** An
-    edit is re-checked like a new submission (all-or-nothing against available stock);
-    cancelling releases the reservation. Once anything is loaded, only admins can change
-    the remaining part.
+10. **Five personas, one per user:** Super Admin, Admin, Sales Rep, Receiving Agent,
+    Delivery Agent (product owner, Dec 2026). A user has exactly one.
+    - **Super Admin:** everything — users, settings, rates;
+      sets R1/R2/R3 (Rate Update); approves every receipt and every Admin price proposal;
+      Items (inactive items, fixes);
+      Near expiry and write-offs; the commission report.
+    - **Admin:** Dashboard; everyone's orders; stores and areas; price proposals (Rate
+      Update, R11a); **item grouping**; invoices; reports (sales, stock, cost and margin).
+    - **Sales Rep** (sometimes called "Sales Admin"): talks to customers and takes orders;
+      sees only their own orders. No Dashboard, Rate Update, Invoices or Reports — they
+      start on Orders. Their Stock page lists only what they can order now: free boxes of
+      rated, active items (company, group, item, unit, MRP, available). Paid commission on volume — worked out outside the system from the
+      Super Admin's commission report (R38a).
+    - **Receiving Agent:** receives trucks with the **cost price of every line**; every
+      receipt waits for a Super Admin (R11b). Handles **returns end to end** (R16). Sees
+      only their own receipts (waiting, posted, labels); no Dashboard, Stock, Stores,
+      Invoices or Reports screens — they start on Receive.
+    - **Delivery Agent:** plans the truck (district → stores), loads it by barcode from
+      the Delivery Note, closes it and prints the invoices (R4a, R7).
+11. **Rates are Super Admin only.** Others can see rates but not
+    change them directly.
+11a. **Price approvals.** An Admin can *propose* R1/R2/R3 for an item + MRP from
+    Rate Update; the proposal lands on the Super Admin's **Approvals** page and
+    nothing changes until a Super Admin approves it (rejecting needs a reason, which the
+    proposer sees). One pending proposal per item + MRP (a newer one replaces it); the
+    proposer can withdraw it. A Super Admin's own edits apply directly, also while approving
+    a receipt. Every proposal, approval and rejection is in the activity log.
+11b. **Every receipt is approved by a Super Admin.** The Receiving Agent enters each line
+    (item, MRP, expiry, boxes, cost per box) and can add new items and manufacturers there
+    — there is no "New item" or "New manufacturer" on the Items page. The whole receipt
+    waits on the Super Admin's **Approvals** page; until it is approved nothing exists (no
+    receipt number, barcode, labels or stock, and reps can't reserve it). Reviewing, the
+    Super Admin sees each line's cost against the last cost paid and the current R1/R2/R3,
+    can set new rates for any line's item + MRP, can correct a new item's name, group, unit
+    or content, and can correct a new manufacturer or point it at an existing one, then approves (posted in the receiver's name) or rejects
+    with a reason. The receiver can withdraw it. A name already in use is refused. A Super
+    Admin's own receipts post at once.
+11e. **A truck can be received in parts** (product owner, Dec 2026). A delivery is identified
+    by **vehicle number + date** (a truck never delivers twice in one day). The Receiving
+    Agent enters the truck once, then sends lines for approval as they unload — e.g. the 10
+    boxes a customer is waiting for first — while the rest is still coming off. Each part is
+    approved on its own. The truck has **one receipt number**, given when its first part is
+    approved; later parts add to it, and boxes of the same item + MRP + expiry + cost join
+    the same batch and barcode. Labels can be printed part by part. **Truck done** sends any
+    remaining lines and closes the truck; entering the same vehicle and date again continues
+    an open truck and is refused once it is done. A new manufacturer or new item created by
+    one part is reused by the truck's later parts. Only the person who entered the truck (or
+    a Super Admin) adds to it; a Super Admin's own parts go into stock at once.
+11c. **Fixed once created.** A manufacturer's name can't be changed (it can be made
+    inactive), and an item's manufacturer can't change. An MRP exists only once stock with
+    that MRP has been received; it can't be added ahead of stock. Item name, unit, content,
+    minimum stock and active are edited by the Super Admin on the Items page.
+11d. **Item grouping is the Admins' job.** Admins and Super Admins set, change or clear an
+    item's group at any time, for one item or many at once (Items page), with no approval.
+    Nobody else can: a new item from Receive arrives without a group. Groups are optional.
+    The 1,065 automatic word-based groups were cleared on 12 Dec 2026 (backup kept) so
+    Admins group everything themselves.
+12. **Sales Reps** can order for any customer but see only the orders they took themselves.
+    Admins and Super Admins see everyone's orders.
+12a. **Any number of users per persona.** There can be several of each (no district
+    ownership). Concurrent work is safe: an order line can be on
+    only one open load at a time, stock changes are transactional, and every action
+    records the user who did it.
+13. **Once submitted, an order is fixed** (product owner, Dec 2026): nobody can edit or
+    cancel it. It stays reserved until it goes on a truck. Only a draft can be changed or
+    discarded. (Automatic reductions when stock falls short, R14, still apply.)
 
-| Capability | Super Admin | Sales Admin | Sales Rep | Warehouse |
-|---|---|---|---|---|
-| Users, roles, company settings | ✓ | | | |
-| Item master (items, manufacturers) | ✓ | | | |
-| Rate Update (R1/R2/R3) | ✓ | view | | |
-| Stock adjustments | ✓ | | | |
-| Customers & districts | ✓ | ✓ | | |
-| Receive stock (purchases, barcodes) | ✓ | | | ✓ |
-| View available stock | ✓ | ✓ | ✓ | ✓ |
-| Create & submit orders | ✓ | ✓ | ✓ own | |
-| Edit / cancel submitted orders | ✓ | ✓ | ✓ own, until loaded | |
-| Load planning & scanning | ✓ | ✓ | | ✓ |
-| Generate invoices | ✓ | ✓ | | |
-| Sales returns | ✓ | ✓ | | ✓ receive goods |
-| Reports | all | sales & stock | own orders | stock |
+| Capability | Super Admin | Admin | Sales Rep | Receiving Agent | Delivery Agent |
+|---|---|---|---|---|---|
+| Users, personas, company settings | ✓ | | | | |
+| Items (edit, inactive), retire manufacturers | ✓ | | | | |
+| Item grouping | ✓ | ✓ | | | |
+| Rate Update (R1/R2/R3) | ✓ | view, propose (R11a) | | | |
+| Approve price proposals and receipts | ✓ | | | | |
+| Near expiry and expired write-offs (dashboard) | ✓ | | | | |
+| Stores, areas, districts | ✓ | ✓ | | | |
+| Receive stock (with cost; waits for approval) | ✓ | | | ✓ | |
+| Dashboard | ✓ | ✓ | | | ✓ |
+| View available stock (Stock screen) | ✓ | ✓ | ✓ | | ✓ |
+| Stores screen (view) | ✓ | ✓ | ✓ | | ✓ |
+| Create & submit orders | ✓ | ✓ | ✓ own | | |
+| Edit / discard draft orders (submitted orders are fixed) | ✓ | ✓ own | ✓ own | | |
+| Plan trucks, Delivery Note, scan, close & invoice | ✓ | | | | ✓ |
+| View invoices (Invoices screen) | ✓ | ✓ | | | ✓ |
+| Returns (record, receive, credit note) | ✓ | | | ✓ | |
+| See cost | ✓ | ✓ | | own receipts only | |
+| Reports | all | all but commission | | | |
+| Commission report | ✓ | | | | |
 
-All cells confirmed by the product owner.
+All cells confirmed by the product owner (Dec 2026).
 
 ## Loads, returns & exceptions
 14. **Adjustment below reserved stock is allowed.** If an adjustment drops physical stock
     below what is reserved for that item + MRP, the system automatically reduces the
-    newest reserved orders (not yet loaded) until reservations fit, and notifies the reps
-    and Sales Admins of the reductions.
+    newest reserved orders (not yet loaded) until reservations fit, and notifies the rep
+    who took the order and the Admins of the reductions.
 15. **Each load records vehicle number and driver name** (typed when the load is
     created; printed on the load sheet and invoices).
-16. **Returns:** Warehouse staff receive returned goods. Good items go straight back to
-    sellable stock (same batch). Anything damaged or expired is set aside as
-    *pending inspection* (not sellable); only a Super Admin can write it off or restore it.
+16. **Returns are handled end to end by the Receiving Agent**, with no admin sign-off. When
+    goods come back, they find the store's invoice from the Returns page (they have no
+    Invoices screen), record the boxes coming back, and scan
+    them in: good boxes go straight back to sellable stock (same batch); anything damaged or
+    expired is written off there and then. Confirming creates the customer's **Credit Note**
+    (R24) at the invoice rates, for every box that arrived, good or damaged.
 17. **Invoice grouping is flexible.** When closing a load, a store's loaded orders can be
     combined into one invoice or invoiced separately — staff choose (default: combined).
 
 ## Units, cost & pricing
 18. **Whole boxes only.** Stock, orders, loads and invoices are all in boxes (the item's
     D.Unit, e.g. "BOX (12 JAR)"). No loose-unit sales or unit conversion.
-19. **Purchase cost per batch** is recorded on receipt (cost per box). Visible to Super
-    Admins and Sales Admins only; enables stock value and margin reports. Because
-    Warehouse staff receive stock but must not see cost, cost is optional on a receipt:
-    admins can enter it while receiving or add it to the batch later.
-20. **Rates live at item + MRP level.** New stock of an item + MRP that already has
-    R1/R2/R3 inherits them and is orderable immediately. A new MRP for an item is not
-    orderable until a Super Admin sets its rates.
+19. **Purchase cost per batch** is entered by the Receiving Agent on every receipt line (cost
+    per box, required) and checked by the Super Admin on approval (R11b). Cost figures are
+    visible to Super Admins and Admins (stock value, margin reports); a Receiving Agent sees
+    only the cost on their own receipts; reps and Delivery Agents never see cost.
+20. **Rates live at item + MRP level** — one R1/R2/R3 per item + MRP, never per batch (same
+    item + MRP = same product, R7). Approved new stock of an item + MRP that already has
+    rates inherits them and is orderable at once; the Super Admin can change the rates while
+    approving the receipt when the cost has moved. A new MRP is not orderable until it has
+    rates.
 20a. **Rate order: R1 ≥ R2 ≥ R3**. Enforced by the database,
     the Rate Update screen and the CSV import. The 42 imported old-system rates that broke
     it were sorted high-to-low on 31 Oct 2026; each change is in the activity log.
@@ -108,8 +180,8 @@ All cells confirmed by the product owner.
     invoice uses that locked rate even if rates change before loading.
 
 ## Order ageing & invoice numbers
-22. **Stale orders:** reserved orders not loaded within 7 days are flagged for Sales
-    Admins. Nothing is released automatically; an admin cancels or loads them.
+22. **Stale orders:** reserved orders not loaded within 7 days are flagged (stale-orders
+    report, for Admins). Nothing is released automatically: they stay reserved until loaded.
 23. **Invoice numbers:** prefix + financial year + gap-free sequence, restarting every
     1 April, e.g. `VA/2026-27/00001`.
 
@@ -130,46 +202,66 @@ All cells confirmed by the product owner.
     entered; handled with the supplier outside the system.
 29. **Own barcode per batch.** On receipt the system generates a barcode per batch
     (item + MRP + expiry + receipt) and prints a label for each box.
-30. **Expiry (month/year) is mandatory** for every batch.
+30. **Expiry (month/year) is mandatory** for every batch, picked from a list of this month
+    up to 24 months ahead: food products don't keep longer, so a later month is refused as a
+    typing mistake (opening stock loaded at go-live is exempt).
 
 ## Expiry, alerts & stock counts
 31. **Expired batches become unsellable automatically** — removed from available stock,
-    refused at loading scan, listed on an expired-stock report for Super Admin write-off.
+    refused at loading scan. The Super Admin's **dashboard** has the near-expiry list:
+    batches expiring within the near-expiry setting (or a chosen number of days), soonest
+    first, with already-expired batches at the top for write-off. There is no separate
+    Near expiry tab. Other users see a read-only near-expiry list on their dashboard.
     If expiry pushes reservations above sellable stock, rule 14 applies (newest unloaded
     orders are reduced).
 32. **Alerts:** near-expiry (default 60 days), low stock (optional minimum per item),
     stale orders (7 days).
-33. **No stock-take mode in v1** — ad-hoc adjustments only (rule 9).
+33. **No stock-take mode in v1**, and no manual adjustments (rule 9).
 
 ## Orders & loading
 34. **No discounts or schemes** — stores pay their R1/R2/R3 rate only.
 35. **No minimum order value.**
 36. **Loading controls:** wrong item/MRP or over-scan is refused; a load can't close until
-    every planned line is scanned, removed or split; a load sheet is printed before
+    every planned line is scanned, removed or split; the Delivery Note is printed before
     loading; invoices are locked once the load closes.
+36a. **Delivery Note** (per truck): for each item + MRP, the barcodes to load, oldest expiry
+    first, then the boxes per store. After loading it shows the barcodes actually loaded,
+    with any swaps (R7). The invoices (items and prices per store) come from closing the load.
 37. **Returns with unknown/missing barcode:** recorded against the invoice by item + MRP
-    with no batch, placed in pending inspection; Super Admin assigns it to a batch or
-    writes it off.
+    with no batch and written off on receipt (it can't go back to stock without a label).
 
 ## Reports & access
 38. **Reports in v1:** fixed set of stock, order, sales and rep reports, each exportable
-    to CSV/Excel. Configurable report builder deferred.
-39. **Login:** Super Admins, Sales Admins and Warehouse log in with username + password;
-    Sales Reps log in with phone OTP (needs an SMS provider). Leavers are deactivated,
-    never deleted.
+    to CSV/Excel, for **Admins and Super Admins only** (product owner, Dec 2026); Sales
+    Reps, Receiving Agents and Delivery Agents have no Reports screen. Configurable report
+    builder deferred.
+38a. **Commission report (Super Admin only):** for any period, each rep's items with boxes
+    ordered, invoiced and returned, and net boxes and value. Commission itself is
+    calculated outside the system.
+39. **Login:** everyone, Sales Reps included, logs in with username + password. No SMS
+    OTP (dropped by the product owner, Nov 2026). Leavers are deactivated, never deleted.
 40. **Online only.** Reps need mobile signal; no offline drafts.
 41. **Only admins add stores.** Reps cannot create stores (see rule 0).
+41a. **Archiving a store** (Admin, from the store's Edit form): reason *Store closed*, *Not
+    ordering* or *Other* (with a note). Once archived, nobody sees the store in any view —
+    store lists, order screens, orders, invoices, returns, dispatch or reports (report
+    totals then leave out its history). Not allowed while it has orders waiting for a truck
+    or returns waiting to be received; its unsubmitted drafts are cancelled. Nothing is
+    deleted. A store archived by mistake can be restored by a Super Admin on request (no
+    screen offers it).
 
 ## Technical decisions
-- **Devices:** Sales Reps use phone browsers; Warehouse uses a PC/tablet with a USB or
+- **Devices:** Sales Reps use phone browsers (the web app has a phone layout; the
+  native Android app is Milestone 3); Warehouse uses a PC/tablet with a USB or
   Bluetooth barcode scanner (keyboard-style input); admins use desktop Chrome.
 - **Hosting:** DigitalOcean Bangalore (BLR1): 2 app servers behind a load balancer,
   one managed PostgreSQL node (no standby) with daily backups + point-in-time restore,
   and a second backup copy in Spaces, also in Bangalore (data stays in India).
   App updates roll out one server at a time with no downtime; database maintenance runs
   in a weekly off-hours window and causes a brief interruption.
-- **Data migration:** old data arrives as Excel/CSV exports → build CSV import for
-  customers/districts, items/manufacturers, rates, and opening stock by batch.
+- **Data migration:** old data arrives as Excel/CSV exports (customers/districts,
+  items/manufacturers, rates, opening stock by batch). There is no Import screen in the
+  app (product owner, Dec 2026): the one-time load is done by the technical team at go-live.
 - **Printing:** A4 PDF invoices and load sheets; barcode labels printed on the label
   printer when stock is received.
 - **Stack:** React + TypeScript (frontend), Node + TypeScript (backend), PostgreSQL.
