@@ -10,8 +10,8 @@ let admin: Awaited<ReturnType<TestApp['makeUser']>>;
 before(async () => {
   t = await startTestApp();
   rep = await t.makeUser('REP');
-  wh = await t.makeUser('DELIVERY');
-  admin = await t.makeUser('DELIVERY');   // plans and closes loads (R4a)
+  admin = await t.makeUser('DELIVERY');   // plans, scans and closes their own loads (R4a)
+  wh = admin;
 });
 after(async () => { await t.close(); });
 
@@ -105,6 +105,26 @@ describe('planning', () => {
 });
 
 describe('scanning boxes onto the truck', () => {
+  it("a Delivery Agent sees and works only on their own trucks and invoices", async () => {
+    const other = await t.makeUser('DELIVERY');
+    const f = await t.stockedItem(2);
+    const { storeId, districtId } = await t.makeStore();
+    const o = await t.placeOrder(rep.token, storeId, [{ sku_id: f.skuId, qty: 1 }]);
+    const l = await newLoad(districtId);
+    await t.post(`/loads/${l}/orders`, admin.token, { order_ids: [o.orderId] });
+    assert.ok(!(await t.get('/loads', other.token)).body.some((x: any) => x.id === l));
+    for (const r of [t.get(`/loads/${l}`, other.token), t.get(`/loads/${l}/delivery-note`, other.token),
+                     t.post(`/loads/${l}/scan`, other.token, { barcode: (await t.boxCodes(f.barcode))[0] }), t.post(`/loads/${l}/close`, other.token)]) {
+      assert.equal((await r).status, 404);
+    }
+    await scan(l, f.barcode, 1);
+    const inv = (await t.post(`/loads/${l}/close`, admin.token)).body.invoices[0];
+    assert.ok(!(await t.get('/invoices', other.token)).body.some((x: any) => x.id === inv.id));
+    assert.equal((await t.get(`/invoices/${inv.id}`, other.token)).status, 404);
+    assert.equal((await t.get(`/invoices/${inv.id}`, admin.token)).status, 200);
+    assert.ok((await t.get('/loads', t.adminToken)).body.some((x: any) => x.id === l), 'the Super Admin sees all');
+  });
+
   it('the Delivery Note lists the oldest barcodes first; a different box of the same item + MRP is a recorded swap (R36a)', async () => {
     const f = await t.stockedItem(5);                    // expires in 12 months
     const older = (await t.receive(t.adminToken, f.manufacturerId, [{ item_id: f.itemId, mrp: 150, expiry: month(3), qty: 5 }])).body.batches[0];

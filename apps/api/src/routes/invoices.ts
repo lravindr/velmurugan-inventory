@@ -19,17 +19,19 @@ export async function invoiceRoutes(app: FastifyInstance) {
       SELECT v.id, v.invoice_no, v.invoice_date, v.store_name, v.store_area, v.district, v.vehicle_no, v.driver_name,
              v.total, ld.load_no, (SELECT sum(qty) FROM invoice_line WHERE invoice_id = v.id)::int AS boxes
         FROM invoice v JOIN store sx ON sx.id = v.store_id AND sx.active JOIN load ld ON ld.id = v.load_id
-       WHERE ($1::text IS NULL OR v.invoice_no ILIKE '%' || $1 || '%' OR v.store_name ILIKE '%' || $1 || '%')
+       WHERE ($5::int IS NULL OR ld.created_by = $5) AND ($1::text IS NULL OR v.invoice_no ILIKE '%' || $1 || '%' OR v.store_name ILIKE '%' || $1 || '%')
          AND ($2::date IS NULL OR v.invoice_date >= $2) AND ($3::date IS NULL OR v.invoice_date <= $3)
          AND ($4::int IS NULL OR v.load_id = $4)
-       ORDER BY v.id DESC LIMIT 1000`, [q.q || null, q.from || null, q.to || null, q.load_id ?? null]);
+       ORDER BY v.id DESC LIMIT 1000`, [q.q || null, q.from || null, q.to || null, q.load_id ?? null,
+        req.user.role === 'DELIVERY_AGENT' ? req.user.id : null]);   // a Delivery Agent sees only their trucks' invoices
   });
 
   app.get('/invoices/:id', async (req) => {
     // The Receiving Agent has no Invoices screen but looks invoices up to record a return (R16).
     requireCap(req, 'invoices.view', 'returns.record');
     const id = Number((req.params as any).id);
-    const inv = await one(pool, `SELECT v.*, ld.load_no FROM invoice v JOIN store sx ON sx.id = v.store_id AND sx.active JOIN load ld ON ld.id = v.load_id WHERE v.id = $1`, [id]);
+    const inv = await one(pool, `SELECT v.*, ld.load_no FROM invoice v JOIN store sx ON sx.id = v.store_id AND sx.active JOIN load ld ON ld.id = v.load_id
+                                WHERE v.id = $1 AND ($2::int IS NULL OR ld.created_by = $2)`, [id, req.user.role === 'DELIVERY_AGENT' ? req.user.id : null]);
     if (!inv) throw notFound('Invoice');
     const lines = await rows(pool, `
       SELECT il.id, il.manufacturer, il.item_name, il.pack, il.mrp, il.qty, il.rate, il.amount, o.order_no,
