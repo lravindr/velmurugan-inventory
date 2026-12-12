@@ -25,11 +25,35 @@ async function loadLines(db: pg.PoolClient | pg.Pool, loadId: number) {
            s.id AS store_id, s.name AS store, a.name AS area,
            k.mrp, i.name AS item, i.unit, i.content, m.name AS manufacturer
       FROM load_line ll JOIN order_line l ON l.id = ll.order_line_id JOIN sales_order o ON o.id = l.order_id
-      JOIN store s ON s.id = o.store_id JOIN area a ON a.id = s.area_id
+      JOIN store s ON s.id = o.store_id AND s.active JOIN area a ON a.id = s.area_id
       JOIN sku k ON k.id = l.sku_id JOIN item i ON i.id = k.item_id JOIN manufacturer m ON m.id = i.manufacturer_id
       LEFT JOIN LATERAL (SELECT sum(qty) AS scanned FROM load_scan WHERE load_line_id = ll.id) sc ON true
      WHERE ll.load_id = $1
      ORDER BY a.name, s.name, o.id, m.name, i.name, k.mrp`, [loadId]);
+}
+
+/**
+ * Delivery Note suggestion (R36a): which batches to load for `need` boxes of a SKU — oldest expiry first (then the
+ * oldest receipt), skipping expired batches and boxes already scanned onto any open truck.
+ */
+async function oldestFirst(db: pg.PoolClient | pg.Pool, skuId: number, need: number) {
+  if (need <= 0) return [];
+  const batches = await rows(db, `
+    SELECT b.id, b.barcode, to_char(b.expiry_month, 'MM/YYYY') AS expiry,
+           b.sellable_qty - coalesce((SELECT sum(sc.qty) FROM load_scan sc JOIN load_line ll ON ll.id = sc.load_line_id
+                                       WHERE sc.batch_id = b.id AND ll.load_open), 0)::int AS free
+      FROM batch b
+     WHERE b.sku_id = $1 AND NOT batch_is_expired(b.expiry_month) AND b.sellable_qty > 0
+     ORDER BY b.expiry_month, b.id`, [skuId]);
+  const out: { batch_id: number; barcode: string; expiry: string; qty: number }[] = [];
+  for (const b of batches) {
+    if (need <= 0) break;
+    if (b.free <= 0) continue;
+    const qty = Math.min(b.free, need);
+    out.push({ batch_id: b.id, barcode: b.barcode, expiry: b.expiry, qty });
+    need -= qty;
+  }
+  return out;
 }
 
 export async function dispatchRoutes(app: FastifyInstance) {
@@ -42,7 +66,7 @@ export async function dispatchRoutes(app: FastifyInstance) {
              sum(${PLANNABLE})::int AS boxes, sum(${PLANNABLE} * l.rate_locked)::numeric(12,2) AS value,
              min(o.submitted_at) AS oldest,
              (SELECT count(*) FROM load ld WHERE ld.district_id = d.id AND ld.status = 'OPEN')::int AS open_loads
-        FROM sales_order o JOIN order_line l ON l.order_id = o.id JOIN store s ON s.id = o.store_id
+        FROM sales_order o JOIN order_line l ON l.order_id = o.id JOIN store s ON s.id = o.store_id AND s.active
         JOIN district d ON d.id = s.district_id
        WHERE o.status = 'SUBMITTED' AND ${PLANNABLE} > 0
        GROUP BY d.id ORDER BY min(o.submitted_at)`);
@@ -94,13 +118,45 @@ export async function dispatchRoutes(app: FastifyInstance) {
     if (!load) throw notFound('Load');
     const lines = await loadLines(pool, id);
     const scans = await rows(pool, `
-      SELECT sc.id, sc.qty, sc.scanned_at, b.barcode, i.name AS item, k.mrp, s.name AS store, u.full_name AS scanned_by
+      SELECT sc.id, sc.qty, sc.scanned_at, b.barcode, i.name AS item, k.mrp, s.name AS store, u.full_name AS scanned_by,
+             fb.barcode AS swapped_from
         FROM load_scan sc JOIN load_line ll ON ll.id = sc.load_line_id JOIN batch b ON b.id = sc.batch_id
+        LEFT JOIN batch fb ON fb.id = sc.swapped_from_batch_id
         JOIN order_line l ON l.id = ll.order_line_id JOIN sku k ON k.id = l.sku_id JOIN item i ON i.id = k.item_id
-        JOIN sales_order o ON o.id = l.order_id JOIN store s ON s.id = o.store_id JOIN app_user u ON u.id = sc.scanned_by
+        JOIN sales_order o ON o.id = l.order_id JOIN store s ON s.id = o.store_id AND s.active JOIN app_user u ON u.id = sc.scanned_by
        WHERE ll.load_id = $1 ORDER BY sc.id DESC LIMIT 200`, [id]);
     const invoices = await rows(pool, 'SELECT id, invoice_no, store_name, total FROM invoice WHERE load_id = $1 ORDER BY id', [id]);
     return { ...load, lines, scans, invoices };
+  });
+
+  /**
+   * Delivery Note (R36a): per item + MRP on the load, the barcodes to load (oldest first) for what is still to be
+   * scanned, and the barcodes already loaded — with any swap for a different box of the same item + MRP.
+   */
+  app.get('/loads/:id/delivery-note', async (req) => {
+    requireCap(req, 'dispatch.scan');
+    const id = Number((req.params as any).id);
+    const load = await one(pool, `SELECT ld.*, d.name AS district FROM load ld JOIN district d ON d.id = ld.district_id WHERE ld.id = $1`, [id]);
+    if (!load) throw notFound('Load');
+    const lines = await loadLines(pool, id);
+    const bySku = new Map<number, any>();
+    for (const l of lines) {
+      const x = bySku.get(l.sku_id) ?? { sku_id: l.sku_id, manufacturer: l.manufacturer, item: l.item, unit: l.unit, content: l.content,
+                                         mrp: l.mrp, planned: 0, scanned: 0 };
+      x.planned += l.planned_qty; x.scanned += l.scanned_qty;
+      bySku.set(l.sku_id, x);
+    }
+    const loaded = await rows(pool, `
+      SELECT l.sku_id, b.barcode, to_char(b.expiry_month, 'MM/YYYY') AS expiry, sum(sc.qty)::int AS qty, fb.barcode AS swapped_from
+        FROM load_scan sc JOIN load_line ll ON ll.id = sc.load_line_id JOIN order_line l ON l.id = ll.order_line_id
+        JOIN batch b ON b.id = sc.batch_id LEFT JOIN batch fb ON fb.id = sc.swapped_from_batch_id
+       WHERE ll.load_id = $1 GROUP BY l.sku_id, b.barcode, b.expiry_month, fb.barcode ORDER BY b.expiry_month, b.barcode`, [id]);
+    const items = [];
+    for (const x of [...bySku.values()].sort((a, b) => `${a.manufacturer} ${a.item}`.localeCompare(`${b.manufacturer} ${b.item}`) || a.mrp - b.mrp)) {
+      items.push({ ...x, loaded: loaded.filter((s) => s.sku_id === x.sku_id),
+                   to_load: load.status === 'OPEN' ? await oldestFirst(pool, x.sku_id, x.planned - x.scanned) : [] });
+    }
+    return { load, items, lines };
   });
 
   // Orders in the load's district that still have quantity not on any open load.
@@ -112,7 +168,7 @@ export async function dispatchRoutes(app: FastifyInstance) {
     return rows(pool, `
       SELECT o.id AS order_id, o.order_no, o.submitted_at, s.id AS store_id, s.name AS store, a.name AS area,
              u.full_name AS rep, sum(${PLANNABLE})::int AS boxes, sum(${PLANNABLE} * l.rate_locked)::numeric(12,2) AS value
-        FROM sales_order o JOIN order_line l ON l.order_id = o.id JOIN store s ON s.id = o.store_id
+        FROM sales_order o JOIN order_line l ON l.order_id = o.id JOIN store s ON s.id = o.store_id AND s.active
         JOIN area a ON a.id = s.area_id JOIN app_user u ON u.id = o.rep_id
        WHERE o.status = 'SUBMITTED' AND s.district_id = $1 AND ${PLANNABLE} > 0
        GROUP BY o.id, s.id, a.name, u.full_name
@@ -130,7 +186,7 @@ export async function dispatchRoutes(app: FastifyInstance) {
       await c.query('SELECT id FROM order_line WHERE order_id = ANY($1) ORDER BY id FOR UPDATE', [order_ids]);
       const lines = await rows(c, `
         SELECT l.id, ${PLANNABLE}::int AS plannable, o.id AS order_id, o.status, s.district_id
-          FROM order_line l JOIN sales_order o ON o.id = l.order_id JOIN store s ON s.id = o.store_id
+          FROM order_line l JOIN sales_order o ON o.id = l.order_id JOIN store s ON s.id = o.store_id AND s.active
          WHERE o.id = ANY($1) ORDER BY l.id`, [order_ids]);
       for (const l of lines) {
         if (l.status !== 'SUBMITTED') throw new HttpError(400, 'Only submitted orders can be loaded');
@@ -219,18 +275,25 @@ export async function dispatchRoutes(app: FastifyInstance) {
       const free = batch.sellable_qty - onOpenLoads;
       if (b.qty > free) throw new HttpError(400, `Batch ${b.barcode} has only ${Math.max(0, free)} box(es) not already on a truck`);
 
+      // A box other than the Delivery Note's oldest-first suggestion is allowed — it's the same item + MRP, checked
+      // above — and recorded as a swap for the batch it replaced (R36a).
+      const suggested = await oldestFirst(c, batch.sku_id, remaining);
+      const swappedFrom = suggested.length > 0 && !suggested.some((x) => x.batch_id === batch.id) ? suggested[0] : null;
+
       let left = b.qty;
       const given: { store: string; qty: number }[] = [];
       for (const l of lines) {
         const take = Math.min(left, l.planned_qty - l.scanned_qty);
         if (take <= 0) continue;
-        await c.query('INSERT INTO load_scan (load_line_id, batch_id, qty, scanned_by) VALUES ($1, $2, $3, $4)', [l.id, batch.id, take, req.user.id]);
+        await c.query('INSERT INTO load_scan (load_line_id, batch_id, qty, scanned_by, swapped_from_batch_id) VALUES ($1, $2, $3, $4, $5)',
+          [l.id, batch.id, take, req.user.id, swappedFrom?.batch_id ?? null]);
         given.push({ store: l.store, qty: take });
         left -= take;
         if (left === 0) break;
       }
       const planned = lines.reduce((s, l) => s + l.planned_qty, 0);
-      return { item: batch.item, mrp: batch.mrp, given, scanned: planned - remaining + b.qty, planned };
+      return { item: batch.item, mrp: batch.mrp, given, scanned: planned - remaining + b.qty, planned,
+               swapped_for: swappedFrom ? swappedFrom.barcode : null };
     });
   });
 

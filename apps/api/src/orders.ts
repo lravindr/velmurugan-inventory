@@ -222,7 +222,7 @@ export async function reconcileReservations(c: pg.PoolClient, skuIds: number[], 
   }
   if (cuts.length === 0) return cuts;
 
-  const admins = (await rows(c, "SELECT id FROM app_user WHERE active AND role IN ('SUPER_ADMIN', 'SALES_ADMIN')")).map((u) => u.id);
+  const admins = (await rows(c, "SELECT id FROM app_user WHERE active AND role IN ('SUPER_ADMIN', 'ADMIN')")).map((u) => u.id);
   for (const cut of cuts) {
     await refreshOrderStatus(c, cut.order_id);
     const message = `Order ${cut.order_no}: ${cut.item} (MRP ${cut.mrp}) reduced by ${cut.qty} box(es) because stock went down.`;

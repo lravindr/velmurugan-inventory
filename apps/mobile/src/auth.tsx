@@ -4,7 +4,7 @@ import { api, loadToken, saveToken, setUnauthorizedHandler } from './api';
 export type Cap = 'stock.view' | 'stock.receive' | 'stores.view' | 'rates.view' | 'cost.view' | string;
 
 export interface Me {
-  user: { id: number; full_name: string; username: string; role: string; is_sales_rep: boolean; is_warehouse: boolean };
+  user: { id: number; full_name: string; username: string; role: string };
   caps: Cap[];
 }
 
@@ -55,7 +55,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 }
 
 export function roleText(u: Me['user']) {
-  if (u.role === 'SUPER_ADMIN') return 'Super Admin';
-  if (u.role === 'SALES_ADMIN') return 'Sales Admin';
-  return [u.is_sales_rep && 'Sales Rep', u.is_warehouse && 'Warehouse'].filter(Boolean).join(' + ');
+  const labels: Record<string, string> = { SUPER_ADMIN: 'Super Admin', ADMIN: 'Admin', SALES_REP: 'Sales Rep',
+    RECEIVING_AGENT: 'Receiving Agent', DELIVERY_AGENT: 'Delivery Agent' };
+  return labels[u.role] ?? u.role;
 }

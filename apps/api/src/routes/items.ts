@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { HttpError, audit, notFound, one, pool, rows, tx, type Db } from '../db.js';
+import { HttpError, audit, notFound, one, pool, rows, tx, type Db, queryFlag } from '../db.js';
 import { can, requireCap } from '../auth.js';
 
 const upper = (s: string) => s.toUpperCase();
@@ -31,7 +31,7 @@ const parseRates = (body: unknown) => {
   return b;
 };
 
-async function setRates(c: Db, skuId: number, b: { r1: number; r2: number; r3: number }, userId: number) {
+export async function setRates(c: Db, skuId: number, b: { r1: number; r2: number; r3: number }, userId: number) {
   const sku = await one(c, 'SELECT r1, r2, r3 FROM sku WHERE id = $1 FOR UPDATE', [skuId]);
   if (!sku) throw notFound('SKU');
   // No comparison with MRP: rates are per box, MRP is per piece.
@@ -63,14 +63,17 @@ export async function itemRoutes(app: FastifyInstance) {
     return m;
   });
 
+  // Manufacturer names are fixed once created (they are on receipts, invoices and labels); only retire/restore.
   app.put('/manufacturers/:id', async (req) => {
     requireCap(req, 'items.manage');
     const id = Number((req.params as any).id);
-    const b = z.object({ name: z.string().trim().min(1).transform(upper), active: z.boolean() }).parse(req.body);
-    const m = await one(pool, 'UPDATE manufacturer SET name = $2, active = $3 WHERE id = $1 RETURNING id', [id, b.name, b.active]);
-    if (!m) throw notFound('Manufacturer');
-    await audit(pool, req.user.id, 'UPDATE', 'manufacturer', id, b);
-    return m;
+    const b = z.object({ name: z.string().optional(), active: z.boolean() }).parse(req.body);
+    const old = await one(pool, 'SELECT name FROM manufacturer WHERE id = $1', [id]);
+    if (!old) throw notFound('Manufacturer');
+    if (b.name !== undefined && b.name.trim().toUpperCase() !== old.name) throw new HttpError(400, "A manufacturer's name can't be changed");
+    await pool.query('UPDATE manufacturer SET active = $2 WHERE id = $1', [id, b.active]);
+    await audit(pool, req.user.id, 'UPDATE', 'manufacturer', id, { active: b.active });
+    return { id };
   });
 
   app.get('/items', async (req) => {
@@ -79,7 +82,8 @@ export async function itemRoutes(app: FastifyInstance) {
       manufacturer_id: z.coerce.number().int().optional(),
       item_group: z.string().trim().optional(),
       q: z.string().trim().optional(),
-      include_inactive: z.coerce.boolean().optional(),
+      include_inactive: queryFlag.optional(),
+      ungrouped: queryFlag.optional(),
     }).parse(req.query);
     const showRates = can(req, 'rates.view');
     return rows(pool, `
@@ -95,10 +99,11 @@ export async function itemRoutes(app: FastifyInstance) {
          AND ($2::text IS NULL OR i.name ILIKE '%' || $2 || '%' OR i.item_group ILIKE '%' || $2 || '%')
          AND ($3 OR i.active)
          AND ($5::text IS NULL OR i.item_group = $5)
+         AND ($6 IS NOT TRUE OR i.item_group = '')
        GROUP BY i.id, m.name
        ORDER BY m.name, i.name
        LIMIT 3000`,
-      [q.manufacturer_id ?? null, q.q || null, q.include_inactive ?? false, showRates, q.item_group || null]);
+      [q.manufacturer_id ?? null, q.q || null, q.include_inactive ?? false, showRates, q.item_group || null, q.ungrouped ?? false]);
   });
 
   // Groups bundle related items (e.g. 4KIDS › Double Egg) so screens can offer them as one choice.
@@ -116,8 +121,6 @@ export async function itemRoutes(app: FastifyInstance) {
   app.post('/items', async (req) => {
     requireCap(req, 'items.manage');
     const b = itemBody.parse(req.body);
-    // Every new item belongs to a group (a product family such as "Double Egg"); old imported items may have none.
-    if (!b.item_group) throw new HttpError(400, 'Choose a group for the item');
     const i = await one(pool,
       `INSERT INTO item (manufacturer_id, name, unit, content, item_group, min_stock, active)
        VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
@@ -126,28 +129,41 @@ export async function itemRoutes(app: FastifyInstance) {
     return i;
   });
 
+  // An item's company is fixed (R11c); its group can be changed by an Admin or Super Admin at any time (R11d).
   app.put('/items/:id', async (req) => {
     requireCap(req, 'items.manage');
     const id = Number((req.params as any).id);
-    const b = itemBody.parse(req.body);
-    if (!b.item_group) {
-      const old = await one(pool, 'SELECT item_group FROM item WHERE id = $1', [id]);
-      if (old?.item_group) throw new HttpError(400, 'Choose a group for the item');
-    }
-    const i = await one(pool,
-      `UPDATE item SET manufacturer_id = $2, name = $3, unit = $4, content = $5, item_group = $6,
-              min_stock = $7, active = $8 WHERE id = $1 RETURNING id`,
-      [id, b.manufacturer_id, b.name, b.unit, b.content, b.item_group, b.min_stock, b.active]);
-    if (!i) throw notFound('Item');
-    await audit(pool, req.user.id, 'UPDATE', 'item', id, b);
-    return i;
+    const b = itemBody.extend({ manufacturer_id: z.number().int().optional() }).parse(req.body);
+    const old = await one(pool, 'SELECT manufacturer_id, item_group FROM item WHERE id = $1', [id]);
+    if (!old) throw notFound('Item');
+    if (b.manufacturer_id !== undefined && b.manufacturer_id !== old.manufacturer_id) throw new HttpError(400, "An item's company can't be changed");
+    const group = (req.body as any)?.item_group === undefined ? old.item_group : b.item_group;
+    await pool.query(
+      `UPDATE item SET name = $2, unit = $3, content = $4, item_group = $5, min_stock = $6, active = $7 WHERE id = $1`,
+      [id, b.name, b.unit, b.content, group, b.min_stock, b.active]);
+    await audit(pool, req.user.id, 'UPDATE', 'item', id, { ...b, item_group: group });
+    return { id };
+  });
+
+  // Grouping (R11d): an Admin or Super Admin sets — or changes, or clears — the group of one or more items at once.
+  app.put('/items/group', async (req) => {
+    requireCap(req, 'items.group');
+    const b = z.object({ item_ids: z.array(z.number().int()).min(1, 'Choose at least one item').max(3000),
+                         item_group: z.string().trim().max(80) }).parse(req.body);
+    return tx(async (c) => {
+      const before = await rows(c, 'SELECT id, item_group FROM item WHERE id = ANY($1) ORDER BY id FOR UPDATE', [b.item_ids]);
+      if (before.length !== new Set(b.item_ids).size) throw notFound('Item');
+      await c.query('UPDATE item SET item_group = $2 WHERE id = ANY($1)', [b.item_ids, b.item_group]);
+      await audit(c, req.user.id, 'SET_GROUP', 'item', null, { item_group: b.item_group, items: before });
+      return { updated: before.length };
+    });
   });
 
   // Rate Update: every SKU (item + MRP) with its rates and current stock. Unrated first (R20).
   app.get('/rates', async (req) => {
     requireCap(req, 'rates.view');
     const q = z.object({
-      pending: z.coerce.boolean().optional(),
+      pending: queryFlag.optional(),
       manufacturer_id: z.coerce.number().int().optional(),
       item_group: z.string().trim().optional(),
       q: z.string().trim().optional(),
@@ -257,14 +273,4 @@ export async function itemRoutes(app: FastifyInstance) {
     });
   });
 
-  // An admin can pre-create an MRP for an item before stock arrives.
-  app.post('/skus', async (req) => {
-    requireCap(req, 'items.manage');
-    const b = z.object({ item_id: z.number().int(), mrp: money }).parse(req.body);
-    const exists = await one(pool, 'SELECT id FROM sku WHERE item_id = $1 AND mrp = $2', [b.item_id, b.mrp]);
-    if (exists) throw new HttpError(409, 'This MRP already exists for the item');
-    const s = await one(pool, 'INSERT INTO sku (item_id, mrp) VALUES ($1, $2) RETURNING id', [b.item_id, b.mrp]);
-    await audit(pool, req.user.id, 'CREATE', 'sku', s.id, b);
-    return s;
-  });
 }

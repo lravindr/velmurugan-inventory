@@ -1,8 +1,8 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { HttpError, audit, notFound, one, pool, rows, tx } from '../db.js';
+import { HttpError, audit, notFound, one, pool, rows, tx, queryFlag } from '../db.js';
 import { can, requireCap } from '../auth.js';
-import { cancelOrder, editSubmittedOrder, lockOrder, repMayChange, setDraftLines, submitOrder } from '../orders.js';
+import { cancelOrder, lockOrder, setDraftLines, submitOrder } from '../orders.js';
 
 const linesBody = z.object({
   lines: z.array(z.object({ sku_id: z.number().int(), qty: z.number().int().min(0) })).max(500),
@@ -22,7 +22,7 @@ const ORDER_COLUMNS = `
            WHERE l2.order_id = o.id AND ld.status <> 'CANCELLED') AS on_load`;
 
 const ORDER_JOINS = `
-  FROM sales_order o JOIN store s ON s.id = o.store_id JOIN area a ON a.id = s.area_id JOIN district d ON d.id = s.district_id
+  FROM sales_order o JOIN store s ON s.id = o.store_id AND s.active JOIN area a ON a.id = s.area_id JOIN district d ON d.id = s.district_id
   JOIN app_user u ON u.id = o.rep_id
   LEFT JOIN LATERAL (
     SELECT count(*) AS lines, sum(l.qty_ordered) AS boxes, sum(l.qty_ordered - l.qty_invoiced - l.qty_cancelled) AS open_boxes,
@@ -32,7 +32,8 @@ const ORDER_JOINS = `
       FROM order_line l JOIN sku k ON k.id = l.sku_id WHERE l.order_id = o.id) t ON true`;
 
 export async function orderRoutes(app: FastifyInstance) {
-  const manageAll = (req: any) => can(req, 'orders.manage');
+  // Admins and the Super Admin see everyone's orders; a rep sees only the orders they took (R12).
+  const manageAll = (req: any) => can(req, 'orders.all');
 
   // What a rep can order for a store: rated, active items with stock, at that store's price only.
   app.get('/order-items', async (req) => {
@@ -62,7 +63,7 @@ export async function orderRoutes(app: FastifyInstance) {
       status: z.preprocess((v) => (v === '' ? undefined : v), z.enum(['DRAFT', 'SUBMITTED', 'CLOSED', 'CANCELLED', 'OPEN']).optional()),
       store_id: z.coerce.number().int().optional(),
       district_id: z.coerce.number().int().optional(),
-      stale: z.coerce.boolean().optional(),
+      stale: queryFlag.optional(),
       q: z.string().trim().optional(),
     }).parse(req.query);
     // Reps only ever see their own orders (R12).
@@ -99,8 +100,8 @@ export async function orderRoutes(app: FastifyInstance) {
     const invoices = await rows(pool, `
       SELECT DISTINCT v.id, v.invoice_no, v.invoice_date, v.total FROM invoice_order io JOIN invoice v ON v.id = io.invoice_id
        WHERE io.order_id = $1 ORDER BY v.id`, [id]);
-    const repCanChange = o.rep_id === req.user.id && (o.status === 'DRAFT' || (o.status === 'SUBMITTED' && !o.on_load));
-    return { ...o, lines, invoices, can_change: manageAll(req) ? ['DRAFT', 'SUBMITTED'].includes(o.status) : repCanChange };
+    // Only a draft can be changed or discarded: once submitted, an order is fixed (R13).
+    return { ...o, lines, invoices, can_change: o.status === 'DRAFT' && (o.rep_id === req.user.id || manageAll(req)) };
   });
 
   // New draft for a store, optionally with lines.
@@ -117,21 +118,15 @@ export async function orderRoutes(app: FastifyInstance) {
     });
   });
 
-  // Draft: replaces the lines (nothing reserved). Submitted: the wanted open quantities, all-or-nothing.
+  // Draft only: replaces the lines (nothing reserved). A submitted order can't be edited (R13).
   app.put('/orders/:id/lines', async (req) => {
     requireCap(req, 'orders.create');
     const id = Number((req.params as any).id);
     const b = linesBody.parse(req.body);
     return tx(async (c) => {
       const o = await lockOrder(c, id, req.user, manageAll(req));
-      if (o.status === 'DRAFT') {
-        await setDraftLines(c, id, b.lines);
-      } else {
-        if (!manageAll(req) && !(await repMayChange(c, id))) {
-          throw new HttpError(403, 'This order is already on a truck load; ask a Sales Admin to change it');
-        }
-        await editSubmittedOrder(c, o, b.lines, req.user.id);
-      }
+      if (o.status !== 'DRAFT') throw new HttpError(409, 'A submitted order can\'t be changed');
+      await setDraftLines(c, id, b.lines);
       return { ok: true };
     });
   });
@@ -151,9 +146,8 @@ export async function orderRoutes(app: FastifyInstance) {
     const id = Number((req.params as any).id);
     return tx(async (c) => {
       const o = await lockOrder(c, id, req.user, manageAll(req));
-      if (!manageAll(req) && o.status === 'SUBMITTED' && !(await repMayChange(c, id))) {
-        throw new HttpError(403, 'This order is already on a truck load; ask a Sales Admin to change it');
-      }
+      // Only a draft can be discarded; a submitted order can't be cancelled (R13).
+      if (o.status !== 'DRAFT') throw new HttpError(409, 'A submitted order can\'t be cancelled');
       await cancelOrder(c, o, req.user.id);
       return { ok: true };
     });

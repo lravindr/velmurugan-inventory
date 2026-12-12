@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import pg from 'pg';
 
 // numeric -> number, bigint -> number, date -> 'YYYY-MM-DD' string
@@ -76,3 +77,6 @@ export async function nextNumber(c: pg.PoolClient, series: string, isoDate: stri
 export async function todayIst(db: Db): Promise<string> {
   return (await one<{ d: string }>(db, "SELECT (now() AT TIME ZONE 'Asia/Kolkata')::date AS d"))!.d;
 }
+
+/** A true/false query-string filter. ("false" must mean false: z.coerce.boolean() would read any text as true.) */
+export const queryFlag = z.enum(['true', 'false', '1', '0']).transform((v) => v === 'true' || v === '1');

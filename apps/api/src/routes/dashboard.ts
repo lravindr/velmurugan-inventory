@@ -1,10 +1,11 @@
 import type { FastifyInstance } from 'fastify';
 import { one, pool, rows } from '../db.js';
-import { can } from '../auth.js';
+import { can, requireCap } from '../auth.js';
 
 export async function dashboardRoutes(app: FastifyInstance) {
-  // Alerts (R32): near-expiry, low stock, expired, inspection queue, MRPs without rates.
+  // Alerts (R32): near-expiry, low stock, expired, MRPs without rates.
   app.get('/alerts', async (req) => {
+    requireCap(req, 'dashboard.view');
     const days = Number((await one(pool, "SELECT value FROM setting WHERE key = 'near_expiry_days'"))?.value ?? 60);
     const nearExpiry = await rows(pool, `
       SELECT b.id, b.barcode, to_char(b.expiry_month, 'MM/YYYY') AS expiry, b.sellable_qty, s.id AS sku_id, s.mrp,
@@ -24,10 +25,10 @@ export async function dashboardRoutes(app: FastifyInstance) {
        ORDER BY m.name, i.name`);
     const counts = await one(pool, `
       SELECT (SELECT count(*) FROM batch WHERE batch_is_expired(expiry_month) AND sellable_qty > 0)::int AS expired_batches,
-             (SELECT count(*) FROM inspection_item WHERE status = 'PENDING')::int AS inspection_pending,
              (SELECT count(*) FROM sku s JOIN sku_stock st ON st.sku_id = s.id
                WHERE s.r1 IS NULL AND st.physical_qty > 0)::int AS unrated_in_stock,
              (SELECT count(*) FROM rate_request WHERE status = 'PENDING')::int AS rate_requests_pending,
+             (SELECT count(*) FROM receipt_request WHERE status = 'PENDING')::int AS receipt_requests_pending,
              (SELECT count(*) FROM credit_note WHERE status = 'RECORDED')::int AS returns_to_receive,
              (SELECT coalesce(sum(physical_qty), 0) FROM sku_stock)::int AS total_boxes,
              (SELECT count(*) FROM sku_stock WHERE physical_qty > 0)::int AS skus_in_stock`);

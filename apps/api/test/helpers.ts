@@ -60,14 +60,15 @@ export async function startTestApp() {
   const unique = (prefix: string) => `${prefix}${++seq}`;
 
   /** Creates a user through the API and signs them in. */
-  async function makeUser(kind: 'SALES_ADMIN' | 'WAREHOUSE' | 'REP' | 'SUPER_ADMIN') {
+  async function makeUser(kind: 'ADMIN' | 'REP' | 'RECEIVING' | 'DELIVERY' | 'SUPER_ADMIN') {
     const username = unique(kind.toLowerCase());
     const password = 'secret123';
     const body = {
-      SALES_ADMIN: { role: 'SALES_ADMIN' },
+      ADMIN: { role: 'ADMIN' },
       SUPER_ADMIN: { role: 'SUPER_ADMIN' },
-      WAREHOUSE: { role: 'EMPLOYEE', is_warehouse: true },
-      REP: { role: 'EMPLOYEE', is_sales_rep: true, phone: String(9000000000 + seq) },
+      RECEIVING: { role: 'RECEIVING_AGENT' },
+      DELIVERY: { role: 'DELIVERY_AGENT' },
+      REP: { role: 'SALES_REP', phone: String(9000000000 + seq) },
     }[kind];
     const r = await post('/users', adminToken, { full_name: username, ...body, username, password });
     if (r.status !== 200) throw new Error(`makeUser ${kind}: ${JSON.stringify(r.body)}`);
@@ -85,7 +86,9 @@ export async function startTestApp() {
 
   /** Receives stock for one item; returns the receipt result (batches with barcodes). */
   async function receive(token: string, manufacturerId: number, lines: { item_id: number; mrp: number; expiry: string; qty: number; cost_per_box?: number | null }[]) {
-    return post('/receipts', token, { receipt_date: today(), manufacturer_id: manufacturerId, vehicle_no: 'tn29ab1234', lines });
+    // Cost is required on every line (R19); tests that don't care about it get 100 a box.
+    return post('/receipts', token, { receipt_date: today(), manufacturer_id: manufacturerId, vehicle_no: 'tn29ab1234',
+      lines: lines.map((l) => ({ cost_per_box: 100, ...l })) });
   }
 
   /** Item with one received batch of `qty` boxes at MRP 150, rated, expiring in a year. */

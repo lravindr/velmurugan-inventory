@@ -5,7 +5,7 @@ import { Empty, ErrorBox, Loading, Modal, NumberInput, Section, useAction, useCa
 
 const STATUS_TAG: Record<string, string> = { RECORDED: 'warn', RECEIVED: 'ok', CANCELLED: 'grey' };
 
-/** Returns (R16, R24): recorded by a Sales Admin, received by Warehouse, then a numbered credit note. */
+/** Returns (R16, R24): the Receiving Agent records the return against the invoice and scans the boxes in; a numbered credit note follows. No admin sign-off. */
 export function Returns() {
   const can = useCan();
   const nav = useNavigate();
@@ -16,6 +16,7 @@ export function Returns() {
   const { data, loading, error, reload } = useLoad(() => api(`/credit-notes${qs({ status, q, from, to })}`), [status, q, from, to]);
   const action = useAction();
   const cancel = async (id: number) => { if (await action.run(() => api(`/credit-notes/${id}/cancel`, { method: 'POST' }))) reload(); };
+  const [finding, setFinding] = useState(false);
   const credited = (data ?? []).filter((c: any) => c.status === 'RECEIVED').reduce((s: number, c: any) => s + c.total, 0);
 
   return (
@@ -31,7 +32,11 @@ export function Returns() {
         <span className="grow" />
         {data && <span>{num(data.length)} returns · credited <b>₹{money(credited)}</b></span>}
       </div>
-      {can('returns.record') && <p className="muted" style={{ marginTop: 0 }}>To record a return, open the invoice (Invoices → the invoice → Record return).</p>}
+      {can('returns.record') && <div className="toolbar" style={{ marginTop: 0 }}>
+        <button onClick={() => setFinding(true)}>+ Record a return</button>
+        <span className="muted">Find the store's invoice, enter the boxes coming back, then scan them in: good boxes go back to stock,
+          damaged ones are written off, and the Credit Note is created.</span>
+      </div>}
       <ErrorBox error={action.error} />
       <Loading loading={loading && !data} error={error} />
       {data && (data.length === 0 ? <Empty>No returns</Empty> : (
@@ -44,7 +49,7 @@ export function Returns() {
                 <tr key={c.id} className={c.status === 'RECORDED' ? 'pending' : ''}>
                   <td><span className={`tag ${STATUS_TAG[c.status]}`}>{c.status === 'RECORDED' ? 'to receive' : c.status.toLowerCase()}</span></td>
                   <td>{c.cn_no ?? ''}</td><td>{c.cn_date ? fmtDate(c.cn_date) : ''}</td>
-                  <td><Link to={`/invoices/${c.invoice_id}`}>{c.invoice_no}</Link></td><td>{c.store_name}</td><td>{c.store_area}</td>
+                  <td>{can('invoices.view') ? <Link to={`/invoices/${c.invoice_id}`}>{c.invoice_no}</Link> : c.invoice_no}</td><td>{c.store_name}</td><td>{c.store_area}</td>
                   <td className="n">{c.status === 'RECEIVED' ? `${num(c.received_boxes)} / ${num(c.boxes)}` : num(c.boxes)}</td>
                   <td className="n">{c.status === 'RECEIVED' ? money(c.total) : ''}</td>
                   <td>{fmtDateTime(c.recorded_at)} · {c.recorded_by}</td>
@@ -59,27 +64,61 @@ export function Returns() {
           </table>
         </div>
       ))}
+      {finding && <FindInvoice onClose={() => setFinding(false)} />}
     </Section>
+  );
+}
+
+/** Record a return without the Invoices screen: search the store's invoice by number or store name, then pick it. */
+function FindInvoice({ onClose }: { onClose: () => void }) {
+  const [q, setQ] = useState('');
+  const [picked, setPicked] = useState<number | null>(null);
+  const list = useLoad(() => (q.trim().length >= 2 ? api(`/invoices${qs({ q: q.trim() })}`) : Promise.resolve([])), [q]);
+  const inv = useLoad(() => (picked ? api(`/invoices/${picked}`) : Promise.resolve(null)), [picked]);
+  if (inv.data) return <RecordReturn invoice={inv.data} onClose={onClose} />;
+  return (
+    <Modal wide title="Record a return · find the invoice" onClose={onClose} actions={<button className="secondary" onClick={onClose}>Cancel</button>}>
+      <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Invoice number or store name (at least 2 letters)" autoFocus style={{ width: '100%' }} />
+      <Loading loading={list.loading || inv.loading} error={list.error ?? inv.error} />
+      {list.data && list.data.length > 0 && (
+        <div className="table-wrap" style={{ marginTop: 10, maxHeight: 360 }}>
+          <table className="grid">
+            <thead><tr><th>Invoice</th><th>Date</th><th>Store</th><th>Area</th><th className="n">Boxes</th></tr></thead>
+            <tbody>
+              {list.data.slice(0, 100).map((v: any) => (
+                <tr key={v.id} className="click" onClick={() => setPicked(v.id)}>
+                  <td><b>{v.invoice_no}</b></td><td>{fmtDate(v.invoice_date)}</td><td>{v.store_name}</td><td>{v.store_area}</td><td className="n">{num(v.boxes)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {list.data && q.trim().length >= 2 && list.data.length === 0 && <Empty>No invoice matches "{q}"</Empty>}
+    </Modal>
   );
 }
 
 /** Opened from an invoice: how many boxes of each line are coming back (at most invoiced − already returned). */
 export function RecordReturn({ invoice, onClose }: { invoice: any; onClose: () => void }) {
   const nav = useNavigate();
+  const can = useCan();
   const [qty, setQty] = useState<Record<number, string>>({});
   const [note, setNote] = useState('');
   const { busy, error, run } = useAction();
   const lines = Object.entries(qty).map(([id, q]) => ({ invoice_line_id: Number(id), qty: Number(q) || 0 })).filter((l) => l.qty > 0);
   const credit = lines.reduce((s, l) => s + l.qty * invoice.lines.find((x: any) => x.id === l.invoice_line_id).rate, 0);
   const save = async () => {
-    if (await run(() => api('/credit-notes', { body: { invoice_id: invoice.id, note, lines } }))) { onClose(); nav('/returns'); }
+    // The Receiving Agent goes straight on to scanning the boxes in (R16).
+    const r = await run(() => api<any>('/credit-notes', { body: { invoice_id: invoice.id, note, lines } }));
+    if (r) { onClose(); nav(can('returns.receive') ? `/returns/${r.id}/receive` : '/returns'); }
   };
   return (
     <Modal wide title={`Record return · ${invoice.invoice_no} · ${invoice.store_name}`} onClose={onClose}
       actions={<>
         <span className="muted" style={{ marginRight: 'auto' }}>{num(lines.reduce((s, l) => s + l.qty, 0))} boxes · up to ₹{money(credit)} credit</span>
         <button className="secondary" onClick={onClose}>Cancel</button>
-        <button disabled={busy || lines.length === 0} onClick={save}>Record return</button>
+        <button disabled={busy || lines.length === 0} onClick={save}>Record and scan boxes in</button>
       </>}>
       <ErrorBox error={error} />
       <p className="muted" style={{ marginTop: 0 }}>Credited at the invoice rate. Stock moves and the credit note is numbered when the warehouse receives the boxes.</p>
@@ -111,15 +150,15 @@ export function RecordReturn({ invoice, onClose }: { invoice: any; onClose: () =
   );
 }
 
-type Entry = { return_line_id: number; barcode?: string; condition: 'GOOD' | 'INSPECTION'; qty: number };
+type Entry = { return_line_id: number; barcode?: string; condition: 'GOOD' | 'DAMAGED'; qty: number };
 
-/** Warehouse receives a recorded return: scan each box label, mark Good or Damaged/Expired (R16, R37). */
+/** The Receiving Agent receives a recorded return: scan each box label, mark Good (back to stock) or Damaged/Expired (written off) (R16, R37). */
 export function ReceiveReturn() {
   const { id } = useParams();
   const nav = useNavigate();
   const { data: cn, loading, error } = useLoad(() => api(`/credit-notes/${id}`), [id]);
   const [entries, setEntries] = useState<Entry[]>([]);
-  const [condition, setCondition] = useState<'GOOD' | 'INSPECTION'>('GOOD');
+  const [condition, setCondition] = useState<'GOOD' | 'DAMAGED'>('GOOD');
   const [boxes, setBoxes] = useState('1');
   const [code, setCode] = useState('');
   const [last, setLast] = useState<{ ok: boolean; text: string } | null>(null);
@@ -147,8 +186,8 @@ export function ReceiveReturn() {
         throw new Error(any ? `Already have all ${any.qty} box(es) of ${any.item_name} recorded for this return` : `${b.item} (MRP ${num(b.mrp)}) is not on this return`);
       }
       const goodOk = condition === 'GOOD' && !b.expired;
-      add({ return_line_id: line.id, barcode, condition: goodOk ? 'GOOD' : 'INSPECTION', qty: n });
-      setLast({ ok: true, text: `✓ ${n} × ${line.item_name} (MRP ${num(line.mrp)}) · ${goodOk ? 'good, back to stock' : b.expired ? 'batch expired → inspection' : 'damaged/expired → inspection'}` });
+      add({ return_line_id: line.id, barcode, condition: goodOk ? 'GOOD' : 'DAMAGED', qty: n });
+      setLast({ ok: true, text: `✓ ${n} × ${line.item_name} (MRP ${num(line.mrp)}) · ${goodOk ? 'good, back to stock' : b.expired ? 'batch expired → written off' : 'damaged/expired → written off'}` });
       setBoxes('1');
     } catch (err: any) {
       setLast({ ok: false, text: `✗ ${barcode}: ${err.message}` });
@@ -170,7 +209,7 @@ export function ReceiveReturn() {
           <input ref={input} value={code} onChange={(e) => setCode(e.target.value)} placeholder="Scan a box label…" autoFocus style={{ fontSize: 20, width: 300 }} />
           <label className="row">Boxes <NumberInput value={boxes} onChange={setBoxes} style={{ width: 60 }} /></label>
           <label className="row"><input type="radio" checked={condition === 'GOOD'} onChange={() => setCondition('GOOD')} /> Good</label>
-          <label className="row"><input type="radio" checked={condition === 'INSPECTION'} onChange={() => setCondition('INSPECTION')} /> Damaged / expired</label>
+          <label className="row"><input type="radio" checked={condition === 'DAMAGED'} onChange={() => setCondition('DAMAGED')} /> Damaged / expired (write off)</label>
           <button type="submit" disabled={!code.trim()}>Add</button>
         </form>
         {last && <div className={last.ok ? 'notice' : 'error'} style={{ fontSize: 16 }}>{last.text}</div>}
@@ -187,12 +226,12 @@ export function ReceiveReturn() {
                     <td className="n"><b>{num(got(l.id))}</b></td>
                     <td>{mine.map((e, i) => (
                       <span key={i} className={'tag ' + (e.condition === 'GOOD' ? 'ok' : 'warn')} style={{ marginRight: 4 }}>
-                        {e.qty} × {e.barcode ?? 'no barcode'} · {e.condition === 'GOOD' ? 'good' : 'inspection'}{' '}
+                        {e.qty} × {e.barcode ?? 'no barcode'} · {e.condition === 'GOOD' ? 'good' : 'write off'}{' '}
                         <button className="link" style={{ color: 'inherit' }} onClick={() => setEntries(entries.filter((x) => x !== e))} aria-label="Remove">✕</button>
                       </span>
                     ))}</td>
-                    <td>{left > 0 && <button className="small secondary" title="Label missing or unreadable: goes to inspection (R37)"
-                      onClick={() => add({ return_line_id: l.id, condition: 'INSPECTION', qty: Math.min(Number(boxes) || 1, left) })}>+ No barcode</button>}</td>
+                    <td>{left > 0 && <button className="small secondary" title="Label missing or unreadable: can't go back to stock, so it is written off (R37)"
+                      onClick={() => add({ return_line_id: l.id, condition: 'DAMAGED', qty: Math.min(Number(boxes) || 1, left) })}>+ No barcode</button>}</td>
                   </tr>
                 );
               })}
@@ -202,7 +241,7 @@ export function ReceiveReturn() {
         <ErrorBox error={confirm.error} />
         <div className="toolbar" style={{ marginTop: 10 }}>
           <span className="grow" />
-          <span className="muted">{num(total)} of {num(cn.lines.reduce((s: number, l: any) => s + l.qty, 0))} boxes. Boxes that didn't arrive are not credited.</span>
+          <span className="muted">{num(total)} of {num(cn.lines.reduce((s: number, l: any) => s + l.qty, 0))} boxes. Good boxes go back to stock; damaged ones are written off now. All arrived boxes are credited; boxes that didn't arrive are not.</span>
           <button disabled={confirm.busy || total === 0} onClick={receive}>Confirm receipt & create credit note</button>
         </div>
       </Section>

@@ -7,7 +7,8 @@ import { returnedByLine } from './returns.js';
 /** Invoices are created only by closing a load and are never edited (R36). */
 export async function invoiceRoutes(app: FastifyInstance) {
   app.get('/invoices', async (req) => {
-    requireCap(req, 'invoices.view');
+    // The Receiving Agent has no Invoices screen but looks invoices up to record a return (R16).
+    requireCap(req, 'invoices.view', 'returns.record');
     const q = z.object({
       q: z.string().trim().optional(),
       from: z.string().optional(),
@@ -17,7 +18,7 @@ export async function invoiceRoutes(app: FastifyInstance) {
     return rows(pool, `
       SELECT v.id, v.invoice_no, v.invoice_date, v.store_name, v.store_area, v.district, v.vehicle_no, v.driver_name,
              v.total, ld.load_no, (SELECT sum(qty) FROM invoice_line WHERE invoice_id = v.id)::int AS boxes
-        FROM invoice v JOIN load ld ON ld.id = v.load_id
+        FROM invoice v JOIN store sx ON sx.id = v.store_id AND sx.active JOIN load ld ON ld.id = v.load_id
        WHERE ($1::text IS NULL OR v.invoice_no ILIKE '%' || $1 || '%' OR v.store_name ILIKE '%' || $1 || '%')
          AND ($2::date IS NULL OR v.invoice_date >= $2) AND ($3::date IS NULL OR v.invoice_date <= $3)
          AND ($4::int IS NULL OR v.load_id = $4)
@@ -25,9 +26,10 @@ export async function invoiceRoutes(app: FastifyInstance) {
   });
 
   app.get('/invoices/:id', async (req) => {
-    requireCap(req, 'invoices.view');
+    // The Receiving Agent has no Invoices screen but looks invoices up to record a return (R16).
+    requireCap(req, 'invoices.view', 'returns.record');
     const id = Number((req.params as any).id);
-    const inv = await one(pool, `SELECT v.*, ld.load_no FROM invoice v JOIN load ld ON ld.id = v.load_id WHERE v.id = $1`, [id]);
+    const inv = await one(pool, `SELECT v.*, ld.load_no FROM invoice v JOIN store sx ON sx.id = v.store_id AND sx.active JOIN load ld ON ld.id = v.load_id WHERE v.id = $1`, [id]);
     if (!inv) throw notFound('Invoice');
     const lines = await rows(pool, `
       SELECT il.id, il.manufacturer, il.item_name, il.pack, il.mrp, il.qty, il.rate, il.amount, o.order_no,

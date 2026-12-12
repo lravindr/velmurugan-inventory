@@ -47,8 +47,8 @@ export function Load() {
   return (
     <>
       <Section title={`${load.load_no} · ${load.district}`} actions={<>
-        <Link className="btn" to={`/loads/${id}/sheet`}>Load sheet</Link>
-        {open && can('dispatch.plan') && <button onClick={() => setPlanning(true)}>+ Add orders</button>}
+        <Link className="btn" to={`/loads/${id}/sheet`}>Delivery note</Link>
+        {open && can('dispatch.plan') && <button onClick={() => setPlanning(true)}>+ Add stores</button>}
         {open && can('dispatch.plan') && <button disabled={!done} title={done ? '' : 'Scan every planned box first'} onClick={() => setClosing(true)}>Close & invoice</button>}
       </>}>
         <div className="row" style={{ gap: 20 }}>
@@ -98,7 +98,7 @@ export function Load() {
               <tbody>
                 {load.scans.map((sc: any) => (
                   <tr key={sc.id}>
-                    <td>{fmtDateTime(sc.scanned_at)}</td><td>{sc.barcode}</td><td>{sc.item}</td><td className="n">{num(sc.mrp)}</td>
+                    <td>{fmtDateTime(sc.scanned_at)}</td><td>{sc.barcode}{sc.swapped_from && <div className="tag warn">swap for {sc.swapped_from}</div>}</td><td>{sc.item}</td><td className="n">{num(sc.mrp)}</td>
                     <td>{sc.store}</td><td className="n">{num(sc.qty)}</td><td>{sc.scanned_by}</td>
                     {open && <td><UndoScan loadId={Number(id)} scanId={sc.id} onDone={reload} /></td>}
                   </tr>
@@ -133,7 +133,8 @@ function Scanner({ loadId, onScanned }: { loadId: number; onScanned: () => void 
     try {
       const r = await api(`/loads/${loadId}/scan`, { body: { barcode, qty: Number(qty) || 1 } });
       beep(true);
-      setLast({ ok: true, text: `✓ ${r.item} (MRP ${num(r.mrp)}) → ${r.given.map((g: any) => `${g.store} ×${num(g.qty)}`).join(', ')} · ${num(r.scanned)}/${num(r.planned)} of this item` });
+      setLast({ ok: true, text: `✓ ${r.item} (MRP ${num(r.mrp)}) → ${r.given.map((g: any) => `${g.store} ×${num(g.qty)}`).join(', ')} · ${num(r.scanned)}/${num(r.planned)} of this item`
+        + (r.swapped_for ? ` · swapped for ${r.swapped_for} (older box on the delivery note)` : '') });
       setQty('1');
       onScanned();
     } catch (err: any) {
@@ -173,34 +174,48 @@ function CancelLoad({ onConfirm, busy }: { onConfirm: () => void; busy: boolean 
     <button className="small secondary" onClick={() => setSure(false)}>No</button></span>;
 }
 
+/** Choose the stores this truck visits (R4a): each store's waiting orders go on the truck together. */
 function AddOrders({ loadId, onClose, onAdded }: { loadId: number; onClose: () => void; onAdded: () => void }) {
   const { data, loading, error } = useLoad(() => api(`/loads/${loadId}/candidates`), [loadId]);
   const [picked, setPicked] = useState<Set<number>>(new Set());
   const save = useAction();
+  // One row per store, with all its orders waiting in this district.
+  const stores = useMemo(() => {
+    const m = new Map<number, any>();
+    for (const c of data ?? []) {
+      const s = m.get(c.store_id) ?? { store_id: c.store_id, store: c.store, area: c.area, orders: [], boxes: 0, value: 0, reps: new Set<string>() };
+      s.orders.push(c); s.boxes += c.boxes; s.value += Number(c.value); s.reps.add(c.rep);
+      m.set(c.store_id, s);
+    }
+    return [...m.values()];
+  }, [data]);
   const toggle = (id: number) => setPicked((p) => { const n = new Set(p); n.has(id) ? n.delete(id) : n.add(id); return n; });
-  const chosen = (data ?? []).filter((c: any) => picked.has(c.order_id));
+  const chosen = stores.filter((s) => picked.has(s.store_id));
   const add = async () => {
-    if (await save.run(() => api(`/loads/${loadId}/orders`, { body: { order_ids: [...picked] } }))) onAdded();
+    const order_ids = chosen.flatMap((s) => s.orders.map((o: any) => o.order_id));
+    if (await save.run(() => api(`/loads/${loadId}/orders`, { body: { order_ids } }))) onAdded();
   };
   return (
-    <Modal wide title="Add orders to this truck" onClose={onClose}
+    <Modal wide title="Choose the stores for this truck" onClose={onClose}
       actions={<>
-        <span className="muted" style={{ marginRight: 'auto' }}>{num(chosen.length)} orders · {num(chosen.reduce((s: number, c: any) => s + c.boxes, 0))} boxes</span>
-        <button className="secondary" onClick={() => setPicked(new Set((data ?? []).map((c: any) => c.order_id)))}>Select all</button>
+        <span className="muted" style={{ marginRight: 'auto' }}>{num(chosen.length)} stores · {num(chosen.reduce((t, s) => t + s.boxes, 0))} boxes</span>
+        <button className="secondary" onClick={() => setPicked(new Set(stores.map((s) => s.store_id)))}>Select all</button>
         <button disabled={save.busy || picked.size === 0} onClick={add}>Add to truck</button>
       </>}>
       <ErrorBox error={save.error} />
       <Loading loading={loading} error={error} />
-      {data && (data.length === 0 ? <Empty>No orders left to load in this district</Empty> : (
+      {data && (stores.length === 0 ? <Empty>No orders waiting in this district</Empty> : (
         <div className="table-wrap">
           <table className="grid">
-            <thead><tr><th /><th>Area</th><th>Store</th><th>Order</th><th>Submitted</th><th>Rep</th><th className="n">Boxes</th><th className="n">Value ₹</th></tr></thead>
+            <thead><tr><th /><th>Area</th><th>Store</th><th>Orders</th><th>Rep</th><th className="n">Boxes</th><th className="n">Value ₹</th></tr></thead>
             <tbody>
-              {data.map((c: any) => (
-                <tr key={c.order_id} className={'click' + (picked.has(c.order_id) ? ' ok' : '')} onClick={() => toggle(c.order_id)}>
-                  <td><input type="checkbox" readOnly checked={picked.has(c.order_id)} /></td>
-                  <td>{c.area}</td><td>{c.store}</td><td>{c.order_no}</td><td>{fmtDateTime(c.submitted_at)}</td><td>{c.rep}</td>
-                  <td className="n">{num(c.boxes)}</td><td className="n">{money(c.value)}</td>
+              {stores.map((s) => (
+                <tr key={s.store_id} className={'click' + (picked.has(s.store_id) ? ' ok' : '')} onClick={() => toggle(s.store_id)}>
+                  <td><input type="checkbox" readOnly checked={picked.has(s.store_id)} /></td>
+                  <td>{s.area}</td><td><b>{s.store}</b></td>
+                  <td>{s.orders.map((o: any) => o.order_no).join(', ')}<div className="muted">oldest {fmtDateTime(s.orders[0].submitted_at)}</div></td>
+                  <td>{[...s.reps].join(', ')}</td>
+                  <td className="n">{num(s.boxes)}</td><td className="n">{money(s.value)}</td>
                 </tr>
               ))}
             </tbody>

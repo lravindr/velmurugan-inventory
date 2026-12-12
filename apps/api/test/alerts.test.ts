@@ -21,6 +21,8 @@ describe('dashboard alerts', () => {
       { item_id: itemId, mrp: 150, expiry: month(12), qty: 10, cost_per_box: 1000 },
       { item_id: itemId, mrp: 175, expiry: month(12), qty: 5 },
     ]);
+    // Opening stock imported from the old system can still arrive without a cost.
+    await t.sql('UPDATE batch b SET cost_per_box = NULL FROM sku s WHERE s.id = b.sku_id AND s.item_id = $1 AND s.mrp = 175', [itemId]);
     const a = (await t.get('/alerts', t.adminToken)).body;
     assert.equal(a.total_boxes, 15);
     assert.equal(a.skus_in_stock, 2);
@@ -67,11 +69,5 @@ describe('dashboard alerts', () => {
     await t.put(`/items/${itemId}`, t.adminToken, { manufacturer_id: manufacturerId, name: item.name, item_group: item.item_group, min_stock: 50, active: false });
     low = (await t.get('/alerts', t.adminToken)).body.low_stock;
     assert.ok(!low.some((s: any) => s.sku_id === skuId), 'inactive items are not alerted');
-  });
-
-  it('counts pending inspection items', async () => {
-    const f = await t.stockedItem(2);
-    await t.sql("INSERT INTO inspection_item (sku_id, qty, source) VALUES ($1, 1, 'RETURN_UNKNOWN_BARCODE')", [f.skuId]);
-    assert.equal((await t.get('/alerts', t.adminToken)).body.inspection_pending, 1);
   });
 });

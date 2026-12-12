@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { HttpError, audit, notFound, one, pool, rows } from '../db.js';
+import { HttpError, audit, notFound, one, pool, rows, tx } from '../db.js';
 import { requireCap } from '../auth.js';
 
 const nameBody = z.object({ name: z.string().trim().min(1).transform((s) => s.toUpperCase()), active: z.boolean().default(true) });
@@ -14,7 +14,6 @@ export const storeBody = z.object({
   gstin: z.string().trim().default('').transform((s) => s.toUpperCase()),
   rate_tier: z.number().int().min(1).max(3),
   distance: z.enum(['NEAR', 'FAR']),
-  active: z.boolean().default(true),
 });
 
 export async function storeRoutes(app: FastifyInstance) {
@@ -73,7 +72,6 @@ export async function storeRoutes(app: FastifyInstance) {
       district_id: z.coerce.number().int().optional(),
       area_id: z.coerce.number().int().optional(),
       q: z.string().trim().optional(),
-      include_inactive: z.coerce.boolean().optional(),
     }).parse(req.query);
     return rows(pool, `
       SELECT s.*, d.name AS district, a.name AS area
@@ -81,10 +79,10 @@ export async function storeRoutes(app: FastifyInstance) {
        WHERE ($1::int IS NULL OR s.district_id = $1)
          AND ($2::int IS NULL OR s.area_id = $2)
          AND ($3::text IS NULL OR s.name ILIKE '%' || $3 || '%' OR a.name ILIKE '%' || $3 || '%' OR s.mobile LIKE '%' || $3 || '%')
-         AND ($4 OR s.active)
+         AND s.active   -- archived stores are never shown (R41a)
        ORDER BY d.name, a.name, s.name
        LIMIT 2000`,
-      [q.district_id ?? null, q.area_id ?? null, q.q || null, q.include_inactive ?? false]);
+      [q.district_id ?? null, q.area_id ?? null, q.q || null]);
   });
 
   async function districtOf(areaId: number): Promise<number> {
@@ -97,10 +95,9 @@ export async function storeRoutes(app: FastifyInstance) {
     requireCap(req, 'stores.manage');
     const s = storeBody.parse(req.body);
     const created = await one(pool,
-      `INSERT INTO store (name, address, pin, district_id, area_id, mobile, gstin, rate_tier, distance, active)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id`,
-      [s.name, s.address, s.pin, await districtOf(s.area_id), s.area_id, s.mobile, s.gstin,
-       s.rate_tier, s.distance, s.active]);
+      `INSERT INTO store (name, address, pin, district_id, area_id, mobile, gstin, rate_tier, distance)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
+      [s.name, s.address, s.pin, await districtOf(s.area_id), s.area_id, s.mobile, s.gstin, s.rate_tier, s.distance]);
     await audit(pool, req.user.id, 'CREATE', 'store', created.id, s);
     return created;
   });
@@ -111,12 +108,51 @@ export async function storeRoutes(app: FastifyInstance) {
     const s = storeBody.parse(req.body);
     const updated = await one(pool,
       `UPDATE store SET name = $2, address = $3, pin = $4, district_id = $5, area_id = $6,
-              mobile = $7, gstin = $8, rate_tier = $9, distance = $10, active = $11
+              mobile = $7, gstin = $8, rate_tier = $9, distance = $10
         WHERE id = $1 RETURNING id`,
-      [id, s.name, s.address, s.pin, await districtOf(s.area_id), s.area_id, s.mobile, s.gstin,
-       s.rate_tier, s.distance, s.active]);
+      [id, s.name, s.address, s.pin, await districtOf(s.area_id), s.area_id, s.mobile, s.gstin, s.rate_tier, s.distance]);
     if (!updated) throw notFound('Store');
     await audit(pool, req.user.id, 'UPDATE', 'store', id, s);
     return updated;
+  });
+
+  /**
+   * Archive a store (R41a): closed, not ordering, or another reason. Refused while it has submitted orders still
+   * waiting for a truck (cancel or deliver them first); its unsubmitted drafts are cancelled. History stays.
+   */
+  app.post('/stores/:id/archive', async (req) => {
+    requireCap(req, 'stores.manage');
+    const id = Number((req.params as any).id);
+    const b = z.object({ reason: z.enum(['CLOSED', 'NOT_ORDERING', 'OTHER']), note: z.string().trim().max(300).default('') })
+      .refine((x) => x.reason !== 'OTHER' || x.note, { message: 'Say why the store is being archived', path: ['note'] })
+      .parse(req.body);
+    return tx(async (c) => {
+      const store = await one(c, 'SELECT id, name, active FROM store WHERE id = $1 FOR UPDATE', [id]);
+      if (!store) throw notFound('Store');
+      if (!store.active) throw new HttpError(409, `${store.name} is already archived`);
+      const open = await rows(c, "SELECT order_no FROM sales_order WHERE store_id = $1 AND status = 'SUBMITTED' ORDER BY id", [id]);
+      if (open.length) {
+        throw new HttpError(409, `${store.name} has ${open.length} order(s) waiting for a truck (${open.map((o) => o.order_no).join(', ')}). Cancel or deliver them first.`);
+      }
+      const returns = await rows(c, "SELECT id FROM credit_note WHERE store_id = $1 AND status = 'RECORDED'", [id]);
+      if (returns.length) throw new HttpError(409, `${store.name} has ${returns.length} return(s) waiting to be received. Receive or cancel them first.`);
+      const drafts = await rows(c, "UPDATE sales_order SET status = 'CANCELLED' WHERE store_id = $1 AND status = 'DRAFT' RETURNING id", [id]);
+      await c.query(`UPDATE store SET active = false, archived_reason = $2, archive_note = $3, archived_at = now(), archived_by = $4 WHERE id = $1`,
+        [id, b.reason, b.note, req.user.id]);
+      await audit(c, req.user.id, 'ARCHIVE', 'store', id, { ...b, drafts_cancelled: drafts.length });
+      return { archived: true, drafts_cancelled: drafts.length };
+    });
+  });
+
+  // Bring an archived store back (archived by mistake, or it reopened). No screen offers this — archived stores are
+  // hidden everywhere — so it is a Super Admin-only safety valve, used on request.
+  app.post('/stores/:id/restore', async (req) => {
+    requireCap(req, 'users.manage');
+    const id = Number((req.params as any).id);
+    const r = await one(pool, `UPDATE store SET active = true, archived_reason = NULL, archive_note = '', archived_at = NULL, archived_by = NULL
+                                WHERE id = $1 AND NOT active RETURNING id`, [id]);
+    if (!r) throw new HttpError(409, 'That store is not archived');
+    await audit(pool, req.user.id, 'RESTORE', 'store', id);
+    return { restored: true };
   });
 }

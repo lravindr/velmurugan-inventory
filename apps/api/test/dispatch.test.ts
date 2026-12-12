@@ -10,8 +10,8 @@ let admin: Awaited<ReturnType<TestApp['makeUser']>>;
 before(async () => {
   t = await startTestApp();
   rep = await t.makeUser('REP');
-  wh = await t.makeUser('WAREHOUSE');
-  admin = await t.makeUser('SALES_ADMIN');
+  wh = await t.makeUser('DELIVERY');
+  admin = await t.makeUser('DELIVERY');   // plans and closes loads (R4a)
 });
 after(async () => { await t.close(); });
 
@@ -89,19 +89,44 @@ describe('planning', () => {
     assert.equal(planned, 6);
   });
 
-  it('only planners can plan; warehouse can view and scan', async () => {
+  it('only the Delivery Agent (and Super Admin) plans, scans and closes trucks (R4a)', async () => {
     const { districtId } = await t.makeStore();
-    assert.equal((await t.post('/loads', wh.token, { district_id: districtId, vehicle_no: 'A', driver_name: 'B' })).status, 403);
-    assert.equal((await t.post('/loads', rep.token, { district_id: districtId, vehicle_no: 'A', driver_name: 'B' })).status, 403);
+    for (const kind of ['ADMIN', 'RECEIVING', 'REP'] as const) {
+      const u = await t.makeUser(kind);
+      assert.equal((await t.post('/loads', u.token, { district_id: districtId, vehicle_no: 'A', driver_name: 'B' })).status, 403, kind);
+      assert.equal((await t.get('/dispatch/overview', u.token)).status, 403, kind);
+    }
     const loadId = await newLoad(districtId);
     assert.equal((await t.get(`/loads/${loadId}`, wh.token)).status, 200);
-    assert.equal((await t.get('/dispatch/overview', wh.token)).status, 403);
-    assert.equal((await t.post(`/loads/${loadId}/close`, wh.token)).status, 403);
+    assert.equal((await t.get('/dispatch/overview', wh.token)).status, 200);
     assert.equal((await t.get(`/loads/${loadId}`, rep.token)).status, 403);
   });
 });
 
 describe('scanning boxes onto the truck', () => {
+  it('the Delivery Note lists the oldest barcodes first; a different box of the same item + MRP is a recorded swap (R36a)', async () => {
+    const f = await t.stockedItem(5);                    // expires in 12 months
+    const older = (await t.receive(t.adminToken, f.manufacturerId, [{ item_id: f.itemId, mrp: 150, expiry: month(3), qty: 5 }])).body.batches[0];
+    const { storeId, districtId } = await t.makeStore();
+    const o = await t.placeOrder(rep.token, storeId, [{ sku_id: f.skuId, qty: 4 }]);
+    const l = await newLoad(districtId);
+    await t.post(`/loads/${l}/orders`, admin.token, { order_ids: [o.orderId] });
+    const note = async () => (await t.get(`/loads/${l}/delivery-note`, wh.token)).body.items.find((x: any) => x.sku_id === f.skuId);
+    assert.deepEqual((await note()).to_load.map((x: any) => [x.barcode, x.qty]), [[older.barcode, 4]]);
+
+    const swap = await t.post(`/loads/${l}/scan`, wh.token, { barcode: f.barcode, qty: 1 });
+    assert.equal(swap.status, 200, JSON.stringify(swap.body));
+    assert.equal(swap.body.swapped_for, older.barcode);
+    const asNoted = await t.post(`/loads/${l}/scan`, wh.token, { barcode: older.barcode, qty: 3 });
+    assert.equal(asNoted.body.swapped_for, null);
+    const n = await note();
+    assert.deepEqual(n.to_load, []);
+    assert.deepEqual(n.loaded.map((x: any) => [x.barcode, x.qty, x.swapped_from]).sort(),
+      [[f.barcode, 1, older.barcode], [older.barcode, 3, null]].sort());
+    const other = await t.stockedItem(5);
+    assert.equal((await t.post(`/loads/${l}/scan`, wh.token, { barcode: other.barcode, qty: 1 })).status, 400, 'a different item is never a swap');
+  });
+
   let f: Awaited<ReturnType<TestApp['stockedItem']>>;
   let loadId: number, storeA: number, storeB: number;
 
@@ -226,7 +251,7 @@ describe('closing a load', () => {
     assert.deepEqual([sf.physical_qty, sf.reserved_qty, sf.available_qty], [6, 0, 6]);
     const ledger = (await t.get(`/batches/${f.batchId}/ledger`, t.adminToken)).body.entries.at(-1);
     assert.deepEqual([ledger.reason, ledger.qty_change, ledger.ref_type], ['LOAD_OUT', -4, 'load']);
-    const ord = (await t.get(`/orders/${o.orderId}`, admin.token)).body;
+    const ord = (await t.get(`/orders/${o.orderId}`, t.adminToken)).body;
     assert.equal(ord.status, 'CLOSED');
     assert.equal(ord.invoices[0].invoice_no, inv.invoice_no);
 
@@ -250,7 +275,7 @@ describe('closing a load', () => {
     assert.equal((await t.post(`/loads/${l1}/close`, admin.token)).status, 200);
     let s = await stock(f.skuId);
     assert.deepEqual([s.physical_qty, s.reserved_qty], [6, 2]);
-    assert.equal((await t.get(`/orders/${o.orderId}`, admin.token)).body.status, 'SUBMITTED');
+    assert.equal((await t.get(`/orders/${o.orderId}`, t.adminToken)).body.status, 'SUBMITTED');
 
     const l2 = await newLoad(districtId);
     await t.post(`/loads/${l2}/orders`, admin.token, { order_ids: [o.orderId] });
@@ -258,7 +283,7 @@ describe('closing a load', () => {
     assert.equal((await t.post(`/loads/${l2}/close`, admin.token)).status, 200);
     s = await stock(f.skuId);
     assert.deepEqual([s.physical_qty, s.reserved_qty], [4, 0]);
-    const ord = (await t.get(`/orders/${o.orderId}`, admin.token)).body;
+    const ord = (await t.get(`/orders/${o.orderId}`, t.adminToken)).body;
     assert.equal(ord.status, 'CLOSED');
     assert.equal(ord.invoices.length, 2);
   });
@@ -324,10 +349,10 @@ describe('closing a load', () => {
     assert.equal((await t.get(`/orders/${o.orderId}`, rep.token)).body.can_change, false, 'still counts as having been loaded');
   });
 
-  it('lists invoices for admins only', async () => {
+  it('lists invoices for everyone but reps and Receiving Agents', async () => {
     assert.equal((await t.get('/invoices', admin.token)).status, 200);
     assert.ok((await t.get('/invoices', admin.token)).body.length >= 6);
     assert.equal((await t.get('/invoices', rep.token)).status, 403);
-    assert.equal((await t.get('/invoices', wh.token)).status, 403);
+    assert.equal((await t.get('/invoices', (await t.makeUser('ADMIN')).token)).status, 200);
   });
 });

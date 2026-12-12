@@ -13,10 +13,10 @@ Track every box from the moment it arrives at the warehouse until it leaves on a
 and make sure stores are only ever promised stock that physically exists.
 
 **In scope (v1):** stores and districts/areas, items and rates, receiving with barcode
-labels, stock and batches, stock adjustments and expiry, sales orders with reservation,
+labels, stock and batches, expiry, sales orders with reservation,
 district-based truck loading with barcode scanning, invoices, returns (credit notes),
-pending-inspection handling, alerts, fixed reports with CSV export, users and roles,
-CSV import from the old system.
+alerts, fixed reports with CSV export, users and roles,
+one-time data load from the old system at go-live (no Import screen).
 
 **Out of scope:** GST / e-invoice / e-way bill, accounting, payments and outstanding,
 discounts and schemes, loose-unit sales, multiple warehouses, bay locations, stock-take
@@ -44,7 +44,7 @@ mode, configurable report builder, offline mode, rep commission calculation.
 | Frontend | React + TypeScript (Vite), React Router, plain styled tables | Dense grids like the old app without a heavy grid library; one codebase serves phone and desktop layouts |
 | Backend | Node.js + TypeScript, Fastify, `pg` with hand-written SQL, Zod validation | Stock logic needs explicit SQL and row locks, so queries are written directly |
 | Database | PostgreSQL 16, managed (India region), daily backups + point-in-time recovery | Transactions and row-level locking for reservations |
-| PDFs | Server-side HTML → PDF (A4 invoices, load sheets, reports) | One template system for all documents |
+| PDFs | Server-side HTML → PDF (A4 invoices, delivery notes, reports) | One template system for all documents |
 | Labels | Server generates label print jobs per batch (Code 128 barcode) | Printer language confirmed once model is known (§10) |
 | Auth | Username + password for everyone; session cookie (httpOnly), Bearer token for the Android app | R39 (SMS OTP dropped) |
 | Repo | Monorepo: `apps/web`, `apps/api`, `packages/shared` (types, validation) | Shared types between UI and API |
@@ -62,10 +62,9 @@ a separate SKU with its own R1/R2/R3.
 **Batch = one received lot of a SKU.** A batch has its own barcode, expiry, cost and
 receipt. Physical stock lives on batches.
 
-**Two stock buckets per batch:**
-- *Sellable*: boxes that can be sold.
-- *Pending inspection*: returned damaged/expired or unknown boxes awaiting a Super
-  Admin decision (R16, R37).
+**Stock per batch:** *sellable* boxes. Returned damaged/expired or unknown boxes are written
+off by the receiver and never re-enter stock (R16, R37). (The old *inspection* bucket and
+`inspection_item` table remain only as history; nothing new goes there.)
 
 **The numbers per SKU:**
 ```
@@ -118,7 +117,7 @@ erDiagram
 | `manufacturer` | id, name, active | |
 | `item` | id, manufacturer_id, name, unit ("BOX"), content ("12 JAR"), item_group?, min_stock?, active | min_stock drives the low-stock alert (R32) |
 | `sku` | id, item_id, mrp, r1?, r2?, r3?, rates_set_at?, rates_set_by? | unique (item_id, mrp). Orderable only when rates are set (R20) |
-| `app_user` | id, full_name, username?, phone?, password_hash?, role (SUPER_ADMIN / SALES_ADMIN / EMPLOYEE), is_sales_rep, is_warehouse, active | everyone logs in by username/password (R39). Deactivated, never deleted |
+| `app_user` | id, full_name, username?, phone?, password_hash?, role (SUPER_ADMIN / ADMIN / SALES_REP / RECEIVING_AGENT / DELIVERY_AGENT — one persona per user, R10), active | everyone logs in by username/password (R39). Deactivated, never deleted |
 | `setting` | key, value | company name/address/contact, invoice prefix "VA", near-expiry days (60), stale-order days (7) |
 
 ### 4.2 Receiving and stock
@@ -157,7 +156,7 @@ The stale flag is computed, not stored: an order is stale if it was submitted mo
 | `invoice_line` | id, invoice_id, order_line_id, sku_id, qty, rate, amount | |
 | `invoice_line_batch` | invoice_line_id, batch_id, qty | traceability for returns |
 | `credit_note` | id, cn_no?, fy?, invoice_id, store_id, status (RECORDED / RECEIVED / CANCELLED), recorded_by, received_by, received_at, total | number assigned when goods are received (keeps the series gap-free) (R24) |
-| `return_line` | id, credit_note_id, invoice_line_id, qty, rate (= invoice rate), condition (GOOD / INSPECTION), batch_id? | batch null when the barcode is unknown |
+| `return_line` | id, credit_note_id, invoice_line_id, qty, rate (= invoice rate), condition (GOOD / DAMAGED), batch_id? | batch null when the barcode is unknown |
 | `number_series` | series (INV / CN / ORD / LOAD / RCPT), fy, last_no | row locked when a number is taken |
 | `audit_log` | id, user_id, action, entity, entity_id, before?, after?, at | every stock-changing and admin action |
 
@@ -170,20 +169,23 @@ physical stock first locks the affected `sku` rows (`SELECT … FOR UPDATE`, in 
 id order to avoid deadlocks). All availability checks and writes happen inside that one
 transaction. Two people can never promise the same last box.
 
-### 5.1 Receive stock (Warehouse / Super Admin)
-1. Choose manufacturer, enter vehicle and (optionally) supplier invoice no./date.
-2. For each line: item, MRP, expiry month, qty (boxes), cost per box.
-3. Save, in one transaction:
+### 5.1 Receive stock (Receiving Agent; approved by a Super Admin)
+1. Choose manufacturer (or add a new one), enter vehicle and (optionally) supplier invoice no./date.
+2. For each line: item (or a new item, without a group), MRP, expiry month, qty (boxes), cost per box (required).
+3. The receipt is checked (dry run) and waits as a `receipt_request` (R11b). The Super Admin
+   reviews cost against the last cost and the current rates, may set new R1/R2/R3, correct or
+   map new items/manufacturers, then approves. A Super Admin's own receipts skip this step.
+4. On approval, in one transaction:
    - find or create the SKU (a new MRP is created *without rates*, so it isn't orderable)
    - create the batch with a new barcode
    - add a RECEIPT ledger row (+qty sellable)
-4. Print one label per box.
+5. Print one label per box.
 
 ### 5.2 Set rates (Super Admin)
 The Rate Update screen lists SKUs without rates first (new MRPs). Setting R1/R2/R3 makes
 the SKU orderable. Changing rates later affects only orders submitted afterwards (R21).
 
-### 5.3 Place an order (Rep / Sales Admin / Super Admin)
+### 5.3 Place an order (Rep / Admin / Super Admin)
 1. Pick the store (filter by district → area).
 2. Build a **draft**: manufacturer grid → item grid → MRP/available/rate → qty. Each
    line shows *available now* as a guide, and the rate comes from the store's tier.
@@ -197,20 +199,22 @@ the SKU orderable. Changing rates later affects only orders submitted afterwards
    An edit is re-validated like a submit (all or nothing); a cancel releases the
    reservation. Admins can edit or cancel any time, but only the part not yet on a load.
 
-### 5.4 Plan and load a truck (Sales Admin / Super Admin plan; Warehouse scans)
+### 5.4 Plan and load a truck (Delivery Agent)
 1. **District overview:** each district with number of stores waiting, reserved boxes,
    reserved value, and oldest order age.
-2. **Create load:** district, vehicle no., driver name. Add stores' reserved order
-   lines; the planned qty defaults to the full reserved qty.
-3. **Print load sheet** (A4): stores × items × planned boxes.
-4. **Scan** (Warehouse, scanner screen): each scan identifies a batch. It is refused if:
+2. **Create load:** district, vehicle no., driver name. Choose the **stores** to visit; their
+   reserved order lines go on, the planned qty defaulting to the full reserved qty.
+3. **Print the Delivery Note** (A4, R36a): per item + MRP the barcodes to load, oldest expiry
+   first (skipping expired batches and boxes already on an open truck), then stores × items × boxes.
+4. **Scan** (scanner screen): each scan identifies a batch. It is refused if:
    - the batch is expired or has no free sellable qty (sellable minus boxes already
      scanned onto open loads)
    - its SKU isn't on this load
    - the SKU's planned qty is already fully scanned
 
-   Scanned boxes are allocated to that SKU's load lines in store order. The screen shows
-   progress per store and SKU.
+   Scanned boxes are allocated to that SKU's load lines in store order. A batch other than
+   the Delivery Note's oldest-first suggestion is accepted (same item + MRP) and recorded as a
+   swap (`load_scan.swapped_from_batch_id`). The screen shows progress per store and SKU.
 5. **Split:** if the truck is full, reduce a line's planned qty to what was scanned. The
    remainder stays reserved for a later load (R4).
 6. **Close load** (one transaction; blocked unless every line is fully scanned, reduced
@@ -226,22 +230,21 @@ Loaded means delivered (R6): no delivery confirmation step.
 After an adjustment, a write-off or the nightly expiry check, for each affected SKU: if
 `reserved > physical sellable`, reduce the remaining reserved qty on order lines,
 **newest submitted order first**, skipping lines that are on an open load, until it fits.
-Each reduction is recorded as `qty_cancelled` with reason AUTO_REDUCED. The rep and Sales
+Each reduction is recorded as `qty_cancelled` with reason AUTO_REDUCED. The rep and
 Admins are notified in-app.
 
 ### 5.6 Returns (R16, R24–R26, R37)
-1. **Sales Admin records** the return against an invoice: lines and quantities, each at
-   most the invoiced qty minus anything already returned. Status RECORDED, no stock change
-   yet. No time limit (R26).
-2. **Warehouse receives** the goods: scan each box (or enter item + MRP if the barcode is
+1. **Receiving Agent records** the return against the store's invoice: lines and quantities,
+   each at most the invoiced qty minus anything already returned. Status RECORDED, no stock
+   change yet. No time limit (R26).
+2. **Receiving Agent receives** the goods straight away (no admin sign-off): scan each box (or enter item + MRP if the barcode is
    unknown) and mark it Good or Damaged/Expired.
    - Good, known batch → RETURN_GOOD ledger row (+sellable). An expired batch can't be
-     marked Good; it goes to inspection.
-   - Damaged/Expired, or unknown barcode → `inspection_item` (PENDING).
+     marked Good; it is written off.
+   - Damaged/Expired, or unknown barcode → written off on the spot (recorded on the return
+     receipt as DAMAGED; no stock movement, no admin review).
 3. On receipt the credit note gets its number `VA/CN/2026-27/00001` in the current FY
    (R25), credited at the invoice rate.
-4. **Super Admin inspection queue:** restore to sellable (choosing a batch if unknown) or
-   write off.
 
 ---
 
@@ -259,12 +262,12 @@ Admins are notified in-app.
 ### 6.2 Desktop screens (permissions per role table in business-rules.md)
 | Area | Screens |
 |---|---|
-| Dashboard | Alerts (near-expiry, low stock, stale orders, inspection queue, SKUs without rates); reserved stock by district |
-| Masters | Districts & areas · Stores · Manufacturers · Items & SKUs · Rate Update · Users · Settings · CSV import |
-| Stock | Receive stock (+ labels) · Stock by SKU (physical / reserved / available, batches) · Batch detail and ledger · Adjustments · Inspection queue · Expired stock |
+| Dashboard | Alerts (near-expiry, low stock, stale orders, SKUs without rates); reserved stock by district; Super Admin: near-expiry and expired list with write-off |
+| Masters | Districts & areas · Stores · Items & groups · Rate Update · Users · Settings |
+| Stock | Receive stock (+ labels) · Stock by SKU (physical / reserved / available, batches) · Batch detail and ledger |
 | Orders | All orders (filters, stale flag) · Order detail / edit / cancel · New order (desktop version of the rep flow) |
-| Dispatch | District overview · Load planning · **Scan screen** (large text, scanner input, sounds for OK/refused) · Load sheet · Close load |
-| Billing | Invoices (search, view, reprint) · Returns: record (Sales Admin), receive (Warehouse) · Credit notes |
+| Dispatch (Delivery Agent) | District overview · Choose stores · **Delivery Note** · **Scan screen** (large text, scanner input, sounds for OK/refused, swaps shown) · Close load & invoices |
+| Billing | Invoices (search, view, reprint) · Returns: record and receive (Receiving Agent) · Credit notes |
 | Reports | See §7 |
 
 ---
@@ -275,7 +278,7 @@ Admins are notified in-app.
 |---|---|
 | Stock | Stock summary by SKU · Batch-wise stock with expiry · Stock ledger (any SKU/batch, date range) · Near-expiry · Expired · Low stock · Stock value at cost (admins) |
 | Orders | Pending reservations by district → area → store · Stale orders · Auto-reduced lines |
-| Dispatch | Loads by date / district / vehicle · Load sheet reprint |
+| Dispatch | Loads by date / district / vehicle · Delivery Note reprint |
 | Sales | Sales by store / item / manufacturer / district / date (net of returns by return date, R25) · Invoice register · Credit note register · Margin by item (admins) |
 | Reps | Rep orders by month · Rep-wise item orders with Near/Far split (as in the old app) |
 

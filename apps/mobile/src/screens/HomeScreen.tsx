@@ -33,7 +33,6 @@ export function HomeScreen() {
           <Tile value={num(a.near_expiry.length)} label={`Expiring in ${a.near_expiry_days} days`} warn={a.near_expiry.length > 0} />
           <Tile value={num(a.low_stock.length)} label="Below minimum" warn={a.low_stock.length > 0} />
           <Tile value={num(a.expired_batches)} label="Expired batches" bad={a.expired_batches > 0} />
-          <Tile value={num(a.inspection_pending)} label="Pending inspection" warn={a.inspection_pending > 0} />
         </View>
       )}
       {a?.near_expiry.length > 0 && (

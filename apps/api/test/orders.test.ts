@@ -12,7 +12,7 @@ before(async () => {
   t = await startTestApp();
   rep = await t.makeUser('REP');
   rep2 = await t.makeUser('REP');
-  salesAdmin = await t.makeUser('SALES_ADMIN');
+  salesAdmin = await t.makeUser('ADMIN');
 });
 after(async () => { await t.close(); });
 
@@ -42,12 +42,12 @@ describe('drafts', () => {
     assert.deepEqual(lines.map((l: any) => [l.sku_id, l.qty_ordered]), [[a.skuId, 5]]);
   });
 
-  it('reject fractional or negative quantities and inactive stores', async () => {
+  it('reject fractional or negative quantities and archived stores', async () => {
     const f = await t.stockedItem(10);
     const { storeId } = await t.makeStore();
     assert.equal((await t.post('/orders', rep.token, { store_id: storeId, lines: [{ sku_id: f.skuId, qty: 1.5 }] })).status, 400);
     assert.equal((await t.post('/orders', rep.token, { store_id: storeId, lines: [{ sku_id: f.skuId, qty: -1 }] })).status, 400);
-    await t.sql('UPDATE store SET active = false WHERE id = $1', [storeId]);
+    await t.post(`/stores/${storeId}/archive`, t.adminToken, { reason: 'CLOSED' });
     assert.equal((await t.post('/orders', rep.token, { store_id: storeId })).status, 400);
   });
 });
@@ -128,7 +128,7 @@ describe('submitting (R1, R2, R21)', () => {
 });
 
 describe('who sees and changes what (R12, R13)', () => {
-  it('reps only see their own orders; admins see all', async () => {
+  it('a rep sees only the orders they took; Admins and the Super Admin see all (R12)', async () => {
     const f = await t.stockedItem(10);
     const { storeId } = await t.makeStore();
     const mine = await t.placeOrder(rep.token, storeId, [{ sku_id: f.skuId, qty: 1 }]);
@@ -139,71 +139,43 @@ describe('who sees and changes what (R12, R13)', () => {
     assert.equal((await order(theirs.orderId, rep.token)).status, 404);
     assert.equal((await t.post(`/orders/${theirs.orderId}/cancel`, rep.token)).status, 404);
     assert.equal((await t.put(`/orders/${theirs.orderId}/lines`, rep.token, { lines: [] })).status, 404);
-    const all = (await t.get('/orders', salesAdmin.token)).body.map((o: any) => o.id);
-    assert.ok(all.includes(mine.orderId) && all.includes(theirs.orderId));
+    for (const tok of [salesAdmin.token, t.adminToken]) {
+      const all = (await t.get('/orders', tok)).body.map((o: any) => o.id);
+      assert.ok(all.includes(mine.orderId) && all.includes(theirs.orderId), 'Admins and the Super Admin see every order');
+    }
   });
 
   it('warehouse staff cannot take orders', async () => {
-    const wh = await t.makeUser('WAREHOUSE');
+    const wh = await t.makeUser('RECEIVING');
     const { storeId } = await t.makeStore();
     assert.equal((await t.post('/orders', wh.token, { store_id: storeId })).status, 403);
     assert.equal((await t.get('/orders', wh.token)).status, 403);
   });
 
-  it('a rep can change a submitted order, all-or-nothing, until it is on a load', async () => {
-    const a = await t.stockedItem(10);
-    const b = await t.stockedItem(2);
-    const { storeId } = await t.makeStore();
-    const r = await t.placeOrder(rep.token, storeId, [{ sku_id: a.skuId, qty: 4 }]);
-    // More of a, add b beyond stock: rejected, nothing changes.
-    const bad = await t.put(`/orders/${r.orderId}/lines`, rep.token, { lines: [{ sku_id: a.skuId, qty: 6 }, { sku_id: b.skuId, qty: 5 }] });
-    assert.equal(bad.status, 409);
-    assert.equal((await stock(a.skuId)).reserved_qty, 4);
-    // Within stock: applied.
-    const ok = await t.put(`/orders/${r.orderId}/lines`, rep.token, { lines: [{ sku_id: a.skuId, qty: 6 }, { sku_id: b.skuId, qty: 2 }] });
-    assert.equal(ok.status, 200);
-    assert.equal((await stock(a.skuId)).reserved_qty, 6);
-    assert.equal((await stock(b.skuId)).reserved_qty, 2);
-    // Reduce: the rest is released.
-    await t.put(`/orders/${r.orderId}/lines`, rep.token, { lines: [{ sku_id: a.skuId, qty: 1 }] });
-    assert.equal((await stock(a.skuId)).reserved_qty, 1);
-    assert.equal((await stock(b.skuId)).reserved_qty, 0);
-  });
-
-  it('cancelling releases the reservation', async () => {
+  it('once submitted, an order can be neither edited nor cancelled, by anyone; a draft can (R13)', async () => {
     const f = await t.stockedItem(10);
     const { storeId } = await t.makeStore();
-    const r = await t.placeOrder(rep.token, storeId, [{ sku_id: f.skuId, qty: 7 }]);
-    assert.equal((await t.post(`/orders/${r.orderId}/cancel`, rep.token)).status, 200);
-    assert.equal((await stock(f.skuId)).reserved_qty, 0);
-    assert.equal((await order(r.orderId, rep.token)).body.status, 'CANCELLED');
-    assert.equal((await t.post(`/orders/${r.orderId}/cancel`, rep.token)).status, 400);
-  });
-
-  it('once on a load, the rep is locked out but a Sales Admin can still change the unplanned part', async () => {
-    const f = await t.stockedItem(20);
-    const { storeId, districtId } = await t.makeStore();
-    const r = await t.placeOrder(rep.token, storeId, [{ sku_id: f.skuId, qty: 10 }]);
-    const load = await t.post('/loads', salesAdmin.token, { district_id: districtId, vehicle_no: 'tn29x1', driver_name: 'Murugan' });
-    await t.post(`/loads/${load.body.id}/orders`, salesAdmin.token, { order_ids: [r.orderId] });
-    const detail = (await t.get(`/loads/${load.body.id}`, salesAdmin.token)).body;
-    await t.put(`/loads/${load.body.id}/lines/${detail.lines[0].id}`, salesAdmin.token, { planned_qty: 6 });
-
+    const r = await t.placeOrder(rep.token, storeId, [{ sku_id: f.skuId, qty: 3 }]);
+    for (const tok of [rep.token, t.adminToken]) {
+      const edit = await t.put(`/orders/${r.orderId}/lines`, tok, { lines: [{ sku_id: f.skuId, qty: 1 }] });
+      assert.equal(edit.status, 409);
+      assert.match(edit.body.error, /can't be changed/);
+      const cancel = await t.post(`/orders/${r.orderId}/cancel`, tok);
+      assert.equal(cancel.status, 409);
+      assert.match(cancel.body.error, /can't be cancelled/);
+    }
     assert.equal((await order(r.orderId, rep.token)).body.can_change, false);
-    assert.equal((await t.put(`/orders/${r.orderId}/lines`, rep.token, { lines: [{ sku_id: f.skuId, qty: 8 }] })).status, 403);
-    assert.equal((await t.post(`/orders/${r.orderId}/cancel`, rep.token)).status, 403);
+    assert.equal((await stock(f.skuId)).reserved_qty, 3, "still reserved");
 
-    const below = await t.put(`/orders/${r.orderId}/lines`, salesAdmin.token, { lines: [{ sku_id: f.skuId, qty: 5 }] });
-    assert.equal(below.status, 409, 'cannot go below the 6 on the truck');
-    assert.match(below.body.details[0].reason, /already on a truck load/);
-    assert.equal((await t.put(`/orders/${r.orderId}/lines`, salesAdmin.token, { lines: [{ sku_id: f.skuId, qty: 7 }] })).status, 200);
-    assert.equal((await stock(f.skuId)).reserved_qty, 7);
-    assert.equal((await t.post(`/orders/${r.orderId}/cancel`, salesAdmin.token)).status, 400, 'cannot cancel while on a load');
+    const draft = (await t.post('/orders', rep.token, { store_id: storeId, lines: [{ sku_id: f.skuId, qty: 2 }] })).body.id;
+    assert.equal((await order(draft, rep.token)).body.can_change, true);
+    assert.equal((await t.put(`/orders/${draft}/lines`, rep.token, { lines: [{ sku_id: f.skuId, qty: 4 }] })).status, 200);
+    assert.equal((await t.post(`/orders/${draft}/cancel`, rep.token)).status, 200, 'a draft can be discarded');
   });
 });
 
 describe('automatic reduction when stock drops (R14, R31)', () => {
-  it('cuts the newest orders first and notifies the rep and admins', async () => {
+  it('cuts the newest orders first and notifies the rep and the admins', async () => {
     const f = await t.stockedItem(10);
     const { storeId } = await t.makeStore();
     const older = await t.placeOrder(rep.token, storeId, [{ sku_id: f.skuId, qty: 6 }]);

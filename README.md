@@ -7,23 +7,29 @@ Agreed rules: [docs/business-rules.md](docs/business-rules.md).
 the rep phone layout, returns/credit notes and reports are in. Everyone, reps included,
 signs in with username + password (SMS OTP dropped).
 
-- **Milestone 1 — inventory foundation:** users & roles, stores, items & rates, CSV import,
-  receiving with barcode labels, stock & batch ledger, adjustments, expiry, inspection
-  queue, alerts.
+- **Milestone 1 — inventory foundation:** users & roles, stores, items & rates,
+  receiving with barcode labels, stock & batch ledger, expiry, alerts. (The Import and
+  Adjustments screens were later removed; old-system data is loaded once at go-live.)
 - **Milestone 2 — orders, dispatch & invoicing:** draft orders, all-or-nothing submit that
   reserves stock, edit/cancel, price locked at submit, automatic reduction when stock
   falls short (plus a nightly check), stale-order flags; district overview, load
-  planning, load sheet, warehouse scan screen, split lines, close load → A4 invoices with
+  planning, Delivery Note, scan screen, split lines, close load → A4 invoices with
   financial-year numbering; phone layout of the web app for reps (collapsible menu, order
   cards, company → group → item with − / + box steppers); **returns** — recorded against an
-  invoice by a Sales Admin, received box by box by Warehouse (good → back to the batch,
-  damaged/expired/no barcode → inspection), credit notes `VA/CN/2026-27/00001` at invoice
-  rates; **17 fixed reports** with CSV export (stock, orders, dispatch, sales net of returns,
+  invoice and received box by box by the Receiving Agent (good → back to the batch,
+  damaged/expired/no barcode → written off by the receiver, no admin review), credit notes `VA/CN/2026-27/00001` at invoice
+  rates; **18 fixed reports** with CSV export (stock, orders, dispatch, sales net of returns,
   margin, rep Near/Far), shown per role.
-- **Since:** item groups (product families such as 4KIDS › Double Egg; required on new
-  items, filter on Rate Update / Items / Stock, company → group → option on the rep's
-  order screen); store *place* removed (the area is the town); **price approvals** —
-  Sales Admins propose R1/R2/R3, a Super Admin approves on *Price approvals* (rule 11a).
+- **Since:** **five personas, one per user** (rule 10): Super Admin, Admin, Sales Rep,
+  Receiving Agent, Delivery Agent. **Every receipt** is entered with cost by the Receiving
+  Agent and approved by a Super Admin, who can set rates while approving (rule 11b); new
+  items and manufacturers are added on Receive. **Item groups** are set and changed by
+  Admins, many at once (rule 11d). **Price approvals**: Admins propose
+  R1/R2/R3, a Super Admin approves (rule 11a). The **Delivery Agent** plans the truck by district and stores,
+  loads it from the **Delivery Note** (oldest barcodes first, swaps recorded) and closes it
+  into invoices (rules 4a, 7, 36a). **Returns** are handled end to end by the Receiving Agent
+  (rule 16). **Commission report** for the Super Admin (rule 38a). Store *place* removed;
+  near-expiry list with write-off on the Super Admin's dashboard.
 - **Milestone 3 — Android app & go-live:** the native Android app (already started, below),
   dashboard, go-live cutover.
 
@@ -47,12 +53,12 @@ Other commands:
 | Command | What it does |
 |---|---|
 | `npm run typecheck` | Type-checks API and web |
-| `npm test` | API integration tests (182 tests, ~6 s). Each test file gets a fresh `vinv_test` database; your `vinv` data is never touched |
+| `npm test` | API integration tests (204 tests, ~6 s). Each test file gets a fresh `vinv_test` database; your `vinv` data is never touched |
 | `npm run db:reset` | **Deletes all data**, recreates the schema and the superadmin user |
 
 `DATABASE_URL` (default `postgres:///vinv`) and `PORT` (default `3001`) configure the API.
 
-## Android app (Sales Reps & Warehouse) — Milestone 3
+## Android app (Sales Reps & agents) — Milestone 3
 
 React Native + Expo (SDK 54) in `apps/mobile` — its own `node_modules`, not part of the
 npm workspaces. Screens: sign-in, home alerts, rep orders (pick store → company → group →
@@ -94,10 +100,10 @@ docs/         requirements, design, analysis of the old app
 PostgreSQL database, so locks, constraints and transactions are exercised for real.
 One file per area: `auth`, `permissions` (the role table, checked server-side),
 `masters` (users, settings, stores, items, rates), `receiving` (numbering, barcodes,
-expiry), `stock` (figures, adjustments incl. concurrent ones, write-offs, inspection,
+expiry), `stock` (figures, adjustments incl. concurrent ones, write-offs,
 ledger integrity), `import` (CSV rules, all-or-nothing), `alerts`, `orders` (submit,
 reservation, edit/cancel, auto-reduction), `dispatch` (planning, scanning, closing,
-invoices), `returns` (recording limits, receiving, inspection, credit-note numbers),
+invoices), `returns` (recording limits, receiving, write-offs, credit-note numbers),
 `reports` (every report runs; role access; sales net of returns, margin, Near/Far).
 
 Fixtures live in `test/helpers.ts` (`makeUser`, `makeItem`, `receive`, `stockedItem`,

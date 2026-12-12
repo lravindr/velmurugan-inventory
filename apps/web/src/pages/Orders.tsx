@@ -27,7 +27,7 @@ export function Orders() {
             <option value="DRAFT">Drafts</option><option value="CLOSED">Closed</option><option value="CANCELLED">Cancelled</option>
             <option value="">All</option>
           </select>
-          {can('orders.manage') && <select value={districtId} onChange={(e) => setDistrictId(e.target.value)}>
+          {can('orders.all') && <select value={districtId} onChange={(e) => setDistrictId(e.target.value)}>
             <option value="">All districts</option>
             {districts.data?.filter((d: any) => d.store_count > 0).map((d: any) => <option key={d.id} value={d.id}>{d.name}</option>)}
           </select>}
@@ -42,7 +42,7 @@ export function Orders() {
             {data.map((o: any) => (
               <button key={o.id} className={'card' + (o.stale ? ' pending' : '')} onClick={() => setOpenId(o.id)}>
                 <div className="line"><span className="t">{o.store}</span><b>₹{money(o.value)}</b></div>
-                <div className="s">{o.order_no ?? 'Draft'} · {o.area} · {num(o.boxes)} boxes{can('orders.manage') ? ` · ${o.rep}` : ''}</div>
+                <div className="s">{o.order_no ?? 'Draft'} · {o.area} · {num(o.boxes)} boxes{can('orders.all') ? ` · ${o.rep}` : ''}</div>
                 <div className="s">{fmtDateTime(o.submitted_at ?? o.created_at)}{' '}
                   <span className={`tag ${STATUS_TAG[o.status]}`}>{o.status.toLowerCase()}</span>
                   {o.on_load && o.status === 'SUBMITTED' && <span className="tag grey" style={{ marginLeft: 4 }}>on truck</span>}
@@ -81,6 +81,7 @@ export function Orders() {
 }
 
 function OrderDetail({ id, onClose, onChanged, onEdit }: { id: number; onClose: () => void; onChanged: () => void; onEdit: (o: any) => void }) {
+  const can = useCan();
   const phone = useIsPhone();
   const { data: o, loading, error, reload } = useLoad(() => api(`/orders/${id}`), [id]);
   const action = useAction();
@@ -91,10 +92,10 @@ function OrderDetail({ id, onClose, onChanged, onEdit }: { id: number; onClose: 
   return (
     <Modal wide title={o ? `${o.order_no ?? 'Draft order'} · ${o.store}` : 'Order'} onClose={onClose}
       actions={o && <>
-        {o.can_change && o.status !== 'CLOSED' && (confirmCancel
-          ? <><span>Cancel everything still open?</span><button className="danger" disabled={action.busy} onClick={() => act(`/orders/${id}/cancel`)}>Yes, cancel</button>
+        {o.can_change && (confirmCancel
+          ? <><span>Discard this draft?</span><button className="danger" disabled={action.busy} onClick={() => act(`/orders/${id}/cancel`)}>Yes, discard</button>
               <button className="secondary" onClick={() => setConfirmCancel(false)}>No</button></>
-          : <button className="danger" onClick={() => setConfirmCancel(true)}>Cancel order</button>)}
+          : <button className="danger" onClick={() => setConfirmCancel(true)}>Discard draft</button>)}
         {o.can_change && <button className="secondary" onClick={() => onEdit(o)}>Edit</button>}
         {o.status === 'DRAFT' && o.can_change && <button disabled={action.busy} onClick={() => act(`/orders/${id}/submit`)}>Submit & reserve</button>}
       </>}>
@@ -105,7 +106,7 @@ function OrderDetail({ id, onClose, onChanged, onEdit }: { id: number; onClose: 
           <p style={{ marginTop: 0 }}>{o.area} · {o.district} · rate R{o.rate_tier} · rep {o.rep} ·{' '}
             <span className={`tag ${STATUS_TAG[o.status]}`}>{o.status.toLowerCase()}</span>
             {o.submitted_at && <> · submitted {fmtDateTime(o.submitted_at)}</>}</p>
-          {o.status === 'SUBMITTED' && !o.can_change && <p className="muted">Part of this order is on a truck; only a Sales Admin can change it.</p>}
+          {o.status === 'SUBMITTED' && <p className="muted">Submitted: this order can't be changed or cancelled. It stays reserved until it goes on a truck.</p>}
           {phone ? (
             <div className="cards">
               {o.lines.map((l: any) => (
@@ -141,7 +142,9 @@ function OrderDetail({ id, onClose, onChanged, onEdit }: { id: number; onClose: 
           </div>
           )}
           {o.status === 'DRAFT' && <p className="muted">* Price is locked when the order is submitted.</p>}
-          {o.invoices.length > 0 && <p>Invoices: {o.invoices.map((v: any) => <Link key={v.id} to={`/invoices/${v.id}`} style={{ marginRight: 10 }}>{v.invoice_no}</Link>)}</p>}
+          {o.invoices.length > 0 && <p>Invoices: {o.invoices.map((v: any) => can('invoices.view')
+            ? <Link key={v.id} to={`/invoices/${v.id}`} style={{ marginRight: 10 }}>{v.invoice_no}</Link>
+            : <span key={v.id} style={{ marginRight: 10 }}>{v.invoice_no}</span>)}</p>}
         </>
       )}
     </Modal>
@@ -185,8 +188,8 @@ function OrderEditor({ order, onClose, onSaved }: { order: any; onClose: () => v
       if (!list.some((x) => x.sku_id === l.sku_id)) list.push({ sku_id: l.sku_id, manufacturer: l.manufacturer, item: l.item, mrp: l.mrp, unit: l.unit, content: l.content, rate: l.rate, available_qty: 0 });
     }
     const term = itemQ.trim().toLowerCase();
-    // Chosen items always stay listed; otherwise company → group → search narrow the list.
-    return list.filter((x) => qty[x.sku_id] || ((!mfr || x.manufacturer === mfr) && (!group || x.item_group === group)
+    // Items already chosen always stay listed; others appear only once a company is picked, then group → search narrow it.
+    return list.filter((x) => Number(qty[x.sku_id]) > 0 || (!!mfr && x.manufacturer === mfr && (!group || x.item_group === group)
       && (!term || `${x.manufacturer} ${x.item} ${x.item_group ?? ''}`.toLowerCase().includes(term))));
   }, [catalogue.data, itemQ, qty, order.lines, mfr, group]);
   const companies = useMemo(() => [...new Set<string>((catalogue.data ?? []).map((x: any) => x.manufacturer))].sort(), [catalogue.data]);
@@ -198,11 +201,14 @@ function OrderEditor({ order, onClose, onSaved }: { order: any; onClose: () => v
   const chosen = lines.filter((l) => l.qty > 0);
   const total = chosen.reduce((s, l) => s + l.qty * (items.find((x) => x.sku_id === l.sku_id)?.rate ?? 0), 0);
 
+  // The draft this screen has saved. "Submit & reserve" saves first, then submits: if the submit is refused (short
+  // stock), a retry must update that same draft, not start a second order.
+  const [draftId, setDraftId] = useState<number | null>(order.id ?? null);
   const submit = async (andSubmit: boolean) => {
     const ok = await save.run(async () => {
-      let id = order.id;
-      if (isNew) id = (await api('/orders', { body: { store_id: storeId, lines: chosen } })).id;
-      else await api(`/orders/${id}/lines`, { method: 'PUT', body: { lines: order.status === 'DRAFT' ? chosen : lines } });
+      let id = draftId;
+      if (!id) { id = (await api<any>('/orders', { body: { store_id: storeId, lines: chosen } })).id as number; setDraftId(id); }
+      else await api(`/orders/${id}/lines`, { method: 'PUT', body: { lines: chosen } });
       if (andSubmit) await api(`/orders/${id}/submit`, { method: 'POST' });
       return true;
     });
@@ -251,25 +257,28 @@ function OrderEditor({ order, onClose, onSaved }: { order: any; onClose: () => v
             {isNew && <button className="small link" style={{ marginLeft: 8 }} onClick={() => { setStoreId(null); setQty({}); }}>change store</button>}</p>
           {submitted && <p className="muted">Set the quantity still wanted for each item. Changes are checked against stock all together.</p>}
           <div className="toolbar">
-            <select value={mfr} onChange={(e) => { setMfr(e.target.value); setGroup(''); }}>
-              <option value="">All companies</option>
+            <select value={mfr} onChange={(e) => { setMfr(e.target.value); setGroup(''); setItemQ(''); }}>
+              <option value="">Choose company…</option>
               {companies.map((m) => <option key={m} value={m}>{m}</option>)}
             </select>
             {groups.length > 0 && <select value={group} onChange={(e) => setGroup(e.target.value)}>
               <option value="">All groups</option>
               {groups.map((g) => <option key={g} value={g}>{g}</option>)}
             </select>}
-            <input placeholder="Search items" value={itemQ} onChange={(e) => setItemQ(e.target.value)} style={{ width: phone ? undefined : 320 }} />
+            {mfr && <input placeholder={`Search ${mfr} items`} value={itemQ} onChange={(e) => setItemQ(e.target.value)} style={{ width: phone ? undefined : 320 }} />}
           </div>
+          {!mfr && catalogue.data && catalogue.data.length > 0 && (
+            <p className="muted">{chosen.length > 0 ? 'Your chosen items are below. ' : ''}Choose a company to see its items.</p>
+          )}
           <Loading loading={catalogue.loading && !catalogue.data} error={catalogue.error} />
-          {catalogue.data && items.length === 0 && (
+          {catalogue.data && items.length === 0 && (mfr || catalogue.data.length === 0) && (
             <div className="error">
               {catalogue.data.length === 0
-                ? 'No items can be ordered yet: only items with rates set and stock available are listed. Receive stock first (Receive, or Import → Opening stock).'
-                : `No items match "${itemQ}".`}
+                ? 'No items can be ordered yet: only items with rates set and stock available are listed. Stock appears here once a receipt is approved.'
+                : itemQ ? `No ${mfr} items match "${itemQ}".` : `${mfr} has nothing in stock to order.`}
             </div>
           )}
-          {phone ? (
+          {items.length === 0 ? null : phone ? (
             <div className="cards">
               {items.slice(0, 200).map((x) => {
                 const n = Number(qty[x.sku_id]) || 0;
@@ -288,7 +297,7 @@ function OrderEditor({ order, onClose, onSaved }: { order: any; onClose: () => v
                   </div>
                 );
               })}
-              {items.length > 200 && <p className="muted">Showing 200 of {num(items.length)} — pick a company or search.</p>}
+              {items.length > 200 && <p className="muted">Showing 200 of {num(items.length)} — pick a group or search.</p>}
             </div>
           ) : (
           <div className="table-wrap" style={{ maxHeight: '55vh' }}>

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import JsBarcode from 'jsbarcode';
 import { api, fmtDate, num, useLoad } from '../api';
 import { Loading, Section } from '../components';
@@ -24,12 +24,17 @@ export function Labels() {
   const { id } = useParams();
   const { data: r, loading, error } = useLoad(() => api(`/receipts/${id}`), [id]);
   const [onePerBatch, setOnePerBatch] = useState(false);
+  // A truck received in parts (R11e): print one part's boxes, or the whole receipt.
+  const [search, setSearch] = useSearchParams();
+  const partId = search.get('part') ?? '';
   const [paper, setPaperState] = useState<Paper>(readPaper);
   const setPaper = (p: Paper) => { setPaperState(p); try { localStorage.setItem(PAPER_KEY, p); } catch { /* remembered for this visit only */ } };
   if (!r) return <Loading loading={loading} error={error} />;
 
-  const labels = r.batches.flatMap((b: any) =>
-    Array.from({ length: onePerBatch ? 1 : b.received_qty }, (_, n) => ({ ...b, key: `${b.id}-${n}` })));
+  const part = r.parts?.find((p: any) => String(p.id) === partId);
+  const qtyOf = (b: any) => (part ? part.posted.filter((x: any) => x.batch_id === b.id).reduce((t: number, x: any) => t + x.qty, 0) : b.received_qty);
+  const labels = r.batches.filter((b: any) => qtyOf(b) > 0).flatMap((b: any) =>
+    Array.from({ length: onePerBatch ? 1 : qtyOf(b) }, (_, n) => ({ ...b, key: `${b.id}-${n}` })));
 
   return (
     <>
@@ -37,6 +42,11 @@ export function Labels() {
         <Section title={`Labels · ${r.receipt_no}`} actions={<Link className="btn" to="/receive">Back</Link>}>
           <div className="toolbar">
             <span>{r.manufacturer ?? 'Opening stock'} · {fmtDate(r.receipt_date)} · vehicle {r.vehicle_no} · <b>{labels.length}</b> labels</span>
+            {r.parts?.length > 1 && <select value={partId} onChange={(e) => setSearch(e.target.value ? { part: e.target.value } : {})}>
+              <option value="">All boxes on this receipt</option>
+              {r.parts.map((p: any, i: number) => <option key={p.id} value={p.id}>
+                Part {i + 1} · {num(p.posted.reduce((t: number, x: any) => t + x.qty, 0))} boxes</option>)}
+            </select>}
             <label className="row"><input type="checkbox" checked={onePerBatch} onChange={(e) => setOnePerBatch(e.target.checked)} /> One label per batch (test print)</label>
             <select value={paper} onChange={(e) => setPaper(e.target.value as Paper)}>
               <option value="roll">Label printer roll · 50 × 30 mm, one per label</option>

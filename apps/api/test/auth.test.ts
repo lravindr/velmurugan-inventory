@@ -80,10 +80,10 @@ describe('sessions', () => {
   });
 
   it('signs out and blocks a user when they are deactivated', async () => {
-    const wh = await t.makeUser('WAREHOUSE');
+    const wh = await t.makeUser('RECEIVING');
     assert.equal((await t.get('/auth/me', wh.token)).status, 200);
     const r = await t.put(`/users/${wh.id}`, t.adminToken, {
-      full_name: wh.username, username: wh.username, role: 'EMPLOYEE', is_warehouse: true, active: false,
+      full_name: wh.username, username: wh.username, role: 'RECEIVING_AGENT', active: false,
     });
     assert.equal(r.status, 200);
     assert.equal((await t.get('/auth/me', wh.token)).status, 401, 'existing session must stop working');
@@ -108,7 +108,7 @@ describe('sessions', () => {
 
 describe('change password', () => {
   it('needs the current password, then only the new one works', async () => {
-    const u = await t.makeUser('SALES_ADMIN');
+    const u = await t.makeUser('ADMIN');
     assert.equal((await t.post('/auth/password', u.token, { current: 'wrong', next: 'newpass1' })).status, 400);
     assert.equal((await t.post('/auth/password', u.token, { current: u.password, next: 'short' })).status, 400);
     assert.equal((await t.post('/auth/password', u.token, { current: u.password, next: 'newpass1' })).status, 200);

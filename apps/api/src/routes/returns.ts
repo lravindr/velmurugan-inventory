@@ -1,4 +1,4 @@
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type pg from 'pg';
 import { z } from 'zod';
 import { HttpError, audit, financialYear, nextNumber, notFound, one, pool, rows, todayIst, tx } from '../db.js';
@@ -18,8 +18,11 @@ export async function returnedByLine(db: pg.Pool | pg.PoolClient, invoiceId: num
   return rows(db, `SELECT il.id, il.qty, ${RETURNED_SQL} AS returned_qty FROM invoice_line il WHERE il.invoice_id = $1`, [invoiceId]);
 }
 
-async function lockRecorded(c: pg.PoolClient, id: number) {
-  const cn = await one(c, 'SELECT * FROM credit_note WHERE id = $1 FOR UPDATE', [id]);
+/** A Receiving Agent sees and handles only the returns they recorded; the Super Admin sees all. */
+export const ownReturns = (req: FastifyRequest) => (req.user.role === 'RECEIVING_AGENT' ? req.user.id : null);
+
+async function lockRecorded(c: pg.PoolClient, id: number, ownerId: number | null = null) {
+  const cn = await one(c, 'SELECT * FROM credit_note WHERE id = $1 AND ($2::int IS NULL OR recorded_by = $2) FOR UPDATE', [id, ownerId]);
   if (!cn) throw notFound('Return');
   if (cn.status !== 'RECORDED') throw new HttpError(409, `This return is already ${cn.status.toLowerCase()}`);
   return cn;
@@ -70,13 +73,14 @@ export async function returnRoutes(app: FastifyInstance) {
              ru.full_name AS recorded_by, rc.full_name AS received_by,
              (SELECT sum(qty) FROM return_line WHERE credit_note_id = cn.id)::int AS boxes,
              (SELECT sum(received_qty) FROM return_line WHERE credit_note_id = cn.id)::int AS received_boxes
-        FROM credit_note cn JOIN invoice v ON v.id = cn.invoice_id
+        FROM credit_note cn JOIN store sx ON sx.id = cn.store_id AND sx.active JOIN invoice v ON v.id = cn.invoice_id
         JOIN app_user ru ON ru.id = cn.recorded_by LEFT JOIN app_user rc ON rc.id = cn.received_by
        WHERE ($1::text IS NULL OR cn.status = $1)
+         AND ($5::int IS NULL OR cn.recorded_by = $5)
          AND ($2::text IS NULL OR cn.cn_no ILIKE '%' || $2 || '%' OR v.invoice_no ILIKE '%' || $2 || '%' OR v.store_name ILIKE '%' || $2 || '%')
          AND ($3::date IS NULL OR cn.cn_date >= $3) AND ($4::date IS NULL OR cn.cn_date <= $4)
        ORDER BY (cn.status = 'RECORDED') DESC, cn.id DESC LIMIT 1000`,
-      [q.status ?? null, q.q || null, q.from || null, q.to || null]);
+      [q.status ?? null, q.q || null, q.from || null, q.to || null, ownReturns(req)]);
   });
 
   app.get('/credit-notes/:id', async (req) => {
@@ -85,9 +89,9 @@ export async function returnRoutes(app: FastifyInstance) {
     const cn = await one(pool, `
       SELECT cn.*, v.invoice_no, v.invoice_date, v.store_name, v.store_address, v.store_area, v.store_mobile, v.store_gstin,
              v.district, ru.full_name AS recorded_by_name, rc.full_name AS received_by_name
-        FROM credit_note cn JOIN invoice v ON v.id = cn.invoice_id
+        FROM credit_note cn JOIN store sx ON sx.id = cn.store_id AND sx.active JOIN invoice v ON v.id = cn.invoice_id
         JOIN app_user ru ON ru.id = cn.recorded_by LEFT JOIN app_user rc ON rc.id = cn.received_by
-       WHERE cn.id = $1`, [id]);
+       WHERE cn.id = $1 AND ($2::int IS NULL OR cn.recorded_by = $2)`, [id, ownReturns(req)]);
     if (!cn) throw notFound('Return');
     const lines = await rows(pool, `
       SELECT rl.id, rl.sku_id, rl.qty, rl.received_qty, rl.rate, il.manufacturer, il.item_name, il.pack, il.mrp,
@@ -103,8 +107,8 @@ export async function returnRoutes(app: FastifyInstance) {
   /**
    * Warehouse receives the boxes (R16, R37). Each entry is a scanned barcode (or none if the
    * label is missing) with a condition and a box count. Good boxes go back into their batch;
-   * damaged/expired, expired-batch and unknown-barcode boxes go to pending inspection. Fewer
-   * boxes than recorded may arrive: the credit note covers only what was received.
+   * damaged/expired, expired-batch and unknown-barcode boxes are written off by the receiver
+   * there and then (no admin review). The credit note covers every box received, good or not.
    */
   app.post('/credit-notes/:id/receive', async (req) => {
     requireCap(req, 'returns.receive');
@@ -113,15 +117,15 @@ export async function returnRoutes(app: FastifyInstance) {
       entries: z.array(z.object({
         return_line_id: z.number().int(),
         barcode: z.string().trim().optional(),
-        condition: z.enum(['GOOD', 'INSPECTION']),
+        condition: z.enum(['GOOD', 'DAMAGED']),
         qty: z.number().int().positive(),
       })).min(1, 'Scan at least one box'),
     }).parse(req.body);
     return tx(async (c) => {
-      const cn = await lockRecorded(c, id);
+      const cn = await lockRecorded(c, id, ownReturns(req));
       const lines = new Map((await rows(c, `SELECT rl.*, il.item_name, il.mrp FROM return_line rl JOIN invoice_line il ON il.id = rl.invoice_line_id
                                               WHERE rl.credit_note_id = $1`, [id])).map((l) => [l.id, { ...l, got: 0 }]));
-      const movedToInspection: string[] = [];
+      const expiredWrittenOff: string[] = [];
       for (const e of b.entries) {
         const l = lines.get(e.return_line_id);
         if (!l) throw new HttpError(400, 'That item is not on this return');
@@ -133,20 +137,15 @@ export async function returnRoutes(app: FastifyInstance) {
           if (!batch) throw new HttpError(400, `Unknown barcode ${e.barcode} — receive it as "no barcode" instead`);
           if (batch.sku_id !== l.sku_id) throw new HttpError(400, `Barcode ${e.barcode} is a different item or MRP from ${l.item_name} (MRP ${l.mrp})`);
         }
-        // An expired batch can't go back to sellable stock (design 5.6).
+        // An expired batch can't go back to sellable stock (design 5.6): those boxes are written off.
         let condition = e.condition;
-        if (condition === 'GOOD' && batch?.expired) { condition = 'INSPECTION'; movedToInspection.push(batch.barcode); }
-        if (condition === 'GOOD' && !batch) throw new HttpError(400, 'Boxes without a barcode go to inspection; mark them Damaged/Expired');
+        if (condition === 'GOOD' && batch?.expired) { condition = 'DAMAGED'; expiredWrittenOff.push(batch.barcode); }
+        if (condition === 'GOOD' && !batch) throw new HttpError(400, 'Boxes without a barcode can\'t go back to stock; mark them Damaged/Expired');
         await c.query('INSERT INTO return_receipt (return_line_id, batch_id, condition, qty) VALUES ($1, $2, $3, $4)',
           [l.id, batch?.id ?? null, condition, e.qty]);
+        // Damaged boxes never re-enter stock; the return receipt is their record.
         if (condition === 'GOOD') {
           await moveStock(c, { batchId: batch.id, bucket: 'SELLABLE', qty: e.qty, reason: 'RETURN_GOOD', refType: 'credit_note', refId: id, userId: req.user.id });
-        } else {
-          if (batch) {
-            await moveStock(c, { batchId: batch.id, bucket: 'INSPECTION', qty: e.qty, reason: 'RETURN_INSPECTION', refType: 'credit_note', refId: id, userId: req.user.id });
-          }
-          await c.query('INSERT INTO inspection_item (sku_id, batch_id, qty, source, source_ref) VALUES ($1, $2, $3, $4, $5)',
-            [l.sku_id, batch?.id ?? null, e.qty, batch ? 'RETURN' : 'RETURN_UNKNOWN_BARCODE', id]);
         }
       }
       let total = 0;
@@ -159,8 +158,8 @@ export async function returnRoutes(app: FastifyInstance) {
       await c.query(`UPDATE credit_note SET status = 'RECEIVED', cn_no = $2, fy = $3, cn_date = $4, total = $5,
                             received_by = $6, received_at = now() WHERE id = $1`,
         [id, cnNo, financialYear(today), today, total / 100, req.user.id]);
-      await audit(c, req.user.id, 'RECEIVE_RETURN', 'credit_note', id, { cn_no: cnNo, entries: b.entries, moved_to_inspection: movedToInspection });
-      return { id: cn.id, cn_no: cnNo, total: total / 100, moved_to_inspection: movedToInspection };
+      await audit(c, req.user.id, 'RECEIVE_RETURN', 'credit_note', id, { cn_no: cnNo, entries: b.entries, expired_written_off: expiredWrittenOff });
+      return { id: cn.id, cn_no: cnNo, total: total / 100, expired_written_off: expiredWrittenOff };
     });
   });
 
@@ -169,7 +168,7 @@ export async function returnRoutes(app: FastifyInstance) {
     requireCap(req, 'returns.record');
     const id = Number((req.params as any).id);
     return tx(async (c) => {
-      await lockRecorded(c, id);
+      await lockRecorded(c, id, ownReturns(req));
       await c.query("UPDATE credit_note SET status = 'CANCELLED', cancelled_by = $2, cancelled_at = now() WHERE id = $1", [id, req.user.id]);
       await audit(c, req.user.id, 'CANCEL_RETURN', 'credit_note', id);
       return { ok: true };

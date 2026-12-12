@@ -5,7 +5,7 @@ import { Empty, ErrorBox, GroupSelect, Loading, NumberInput, Section, useAction,
 
 /**
  * Rate Update: R1/R2/R3 per item + MRP. New MRPs can't be ordered until rated (R20).
- * Super Admins save directly; Sales Admins propose, and a Super Admin approves (R11a).
+ * Super Admins save directly; Admins propose, and a Super Admin approves (R11a).
  */
 export function Rates() {
   const can = useCan();

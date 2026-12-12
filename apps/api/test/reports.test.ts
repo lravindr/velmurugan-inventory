@@ -7,6 +7,7 @@ let rep: Awaited<ReturnType<TestApp['makeUser']>>;
 let rep2: Awaited<ReturnType<TestApp['makeUser']>>;
 let wh: Awaited<ReturnType<TestApp['makeUser']>>;
 let admin: Awaited<ReturnType<TestApp['makeUser']>>;
+let del: Awaited<ReturnType<TestApp['makeUser']>>;
 let f: Awaited<ReturnType<TestApp['stockedItem']>>;
 let invoiceNo: string;
 
@@ -15,21 +16,22 @@ before(async () => {
   t = await startTestApp();
   rep = await t.makeUser('REP');
   rep2 = await t.makeUser('REP');
-  wh = await t.makeUser('WAREHOUSE');
-  admin = await t.makeUser('SALES_ADMIN');
+  wh = await t.makeUser('RECEIVING');
+  admin = await t.makeUser('ADMIN');
+  del = await t.makeUser('DELIVERY');
   f = await t.stockedItem(20);
   await t.sql('UPDATE batch SET cost_per_box = 1500 WHERE id = $1', [f.batchId]);
   const { storeId, districtId } = await t.makeStore(2, 'SALEM');
   await t.sql("UPDATE store SET distance = 'FAR' WHERE id = $1", [storeId]);
   const o = await t.placeOrder(rep2.token, storeId, [{ sku_id: f.skuId, qty: 6 }]);
-  const load = (await t.post('/loads', admin.token, { district_id: districtId, vehicle_no: 'tn29ab1234', driver_name: 'Murugan' })).body.id;
-  await t.post(`/loads/${load}/orders`, admin.token, { order_ids: [o.orderId] });
-  await t.post(`/loads/${load}/scan`, wh.token, { barcode: f.barcode, qty: 6 });
-  const inv = (await t.post(`/loads/${load}/close`, admin.token)).body.invoices[0];
+  const load = (await t.post('/loads', del.token, { district_id: districtId, vehicle_no: 'tn29ab1234', driver_name: 'Murugan' })).body.id;
+  await t.post(`/loads/${load}/orders`, del.token, { order_ids: [o.orderId] });
+  await t.post(`/loads/${load}/scan`, del.token, { barcode: f.barcode, qty: 6 });
+  const inv = (await t.post(`/loads/${load}/close`, del.token)).body.invoices[0];
   invoiceNo = inv.invoice_no;
-  const v = (await t.get(`/invoices/${inv.id}`, admin.token)).body;
-  const cn = (await t.post('/credit-notes', admin.token, { invoice_id: v.id, lines: [{ invoice_line_id: v.lines[0].id, qty: 2 }] })).body.id;
-  const rl = (await t.get(`/credit-notes/${cn}`, admin.token)).body.lines[0].id;
+  const v = (await t.get(`/invoices/${inv.id}`, del.token)).body;
+  const cn = (await t.post('/credit-notes', wh.token, { invoice_id: v.id, lines: [{ invoice_line_id: v.lines[0].id, qty: 2 }] })).body.id;
+  const rl = (await t.get(`/credit-notes/${cn}`, wh.token)).body.lines[0].id;
   await t.post(`/credit-notes/${cn}/receive`, wh.token, { entries: [{ return_line_id: rl, barcode: f.barcode, condition: 'GOOD', qty: 2 }] });
 });
 after(async () => { await t.close(); });
@@ -38,9 +40,20 @@ const ids = async (token: string) => (await t.get('/reports', token)).body.map((
 const run = (id: string, token = t.adminToken, query = '') => t.get(`/reports/${id}${query}`, token);
 
 describe('reports', () => {
+  it('commission volume: per rep and item, ordered, invoiced, returned and net, for the Super Admin only', async () => {
+    const rows = (await run('rep-commission', t.adminToken, `?rep_id=${rep2.id}`)).body.rows;
+    assert.equal(rows.length, 1);
+    const r = rows[0];
+    assert.deepEqual([r.ordered, r.invoiced, r.invoiced_value, r.returned, r.returned_value, r.net_boxes, r.net_value],
+      [6, 6, 11700, 2, 3900, 4, 7800]);
+    assert.equal((await run('rep-commission', t.adminToken, `?rep_id=${rep.id}`)).body.rows.length, 0);
+    assert.equal((await run('rep-commission', t.adminToken, '?from=2020-01-01&to=2020-12-31')).body.rows.length, 0, 'outside the period');
+    for (const u of [admin, wh, del, rep2]) assert.equal((await run('rep-commission', u.token)).status, 403);
+  });
+
   it('every report runs for a Super Admin and returns columns and rows', async () => {
     const all = await ids(t.adminToken);
-    assert.equal(all.length, 17);
+    assert.equal(all.length, 18);
     for (const id of all) {
       for (const query of ['', '?group_by=item', '?group_by=month', '?from=2020-01-01&to=2099-12-31&q=x']) {
         const r = await run(id, t.adminToken, query);
@@ -50,13 +63,15 @@ describe('reports', () => {
     }
   });
 
-  it('follows the role table: warehouse gets stock reports, reps only their own order reports, cost needs cost.view', async () => {
-    assert.deepEqual(await ids(wh.token), ['batch-stock', 'expired', 'low-stock', 'near-expiry', 'stock-ledger', 'stock-summary']);
-    assert.deepEqual(await ids(rep.token), ['rep-items-near-far', 'rep-orders-by-month']);
+  it('reports are for Admins and Super Admins only (R38)', async () => {
+    for (const u of [wh, rep, del]) {
+      assert.equal((await t.get('/reports', u.token)).status, 403);
+      assert.equal((await run('stock-summary', u.token)).status, 403);
+      assert.equal((await run('rep-orders-by-month', u.token)).status, 403);
+    }
     const sa = await ids(admin.token);
-    assert.ok(sa.includes('sales') && sa.includes('stock-value') && sa.includes('margin') && sa.includes('loads'));
-    assert.equal((await run('sales', wh.token)).status, 403);
-    assert.equal((await run('stock-summary', rep.token)).status, 403);
+    assert.ok(sa.includes('sales') && sa.includes('stock-value') && sa.includes('margin') && sa.includes('stock-summary') && !sa.includes('loads'));
+    assert.ok(!sa.includes('rep-commission'), 'commission is for the Super Admin only');
     assert.equal((await run('nope')).status, 404);
   });
 
@@ -73,17 +88,15 @@ describe('reports', () => {
     assert.deepEqual([m.boxes, m.sales, m.cost, m.margin, m.margin_pct], [6, 11700, 9000, 2700, 23.1]);
   });
 
-  it('reps see only their own figures; admins see everyone or pick a rep', async () => {
-    assert.equal((await run('rep-orders-by-month', rep.token)).body.rows.length, 0, 'rep has no orders of their own');
-    assert.equal((await run('rep-orders-by-month', rep.token, `?rep_id=${rep2.id}`)).body.rows.length, 0, 'rep_id is ignored for reps');
-    const mine = (await run('rep-items-near-far', rep2.token)).body.rows;
-    assert.deepEqual([mine[0].near_qty, mine[0].far_qty, mine[0].far_value], [0, 6, 11700]);
+  it('admins see every rep or pick one', async () => {
+    const theirs = (await run('rep-items-near-far', admin.token, `?rep_id=${rep2.id}`)).body.rows;
+    assert.deepEqual([theirs[0].near_qty, theirs[0].far_qty, theirs[0].far_value], [0, 6, 11700]);
     assert.equal((await run('rep-orders-by-month', admin.token, `?rep_id=${rep2.id}`)).body.rows[0].boxes, 6);
     assert.equal((await t.get('/reports/reps', rep.token)).status, 403);
   });
 
   it('stock ledger names the receipt, load and credit note behind each movement', async () => {
-    const rows = (await run('stock-ledger', wh.token, `?q=${f.barcode}`)).body.rows;
+    const rows = (await run('stock-ledger', admin.token, `?q=${f.barcode}`)).body.rows;
     assert.deepEqual(rows.map((r: any) => r.reason), ['RECEIPT', 'LOAD_OUT', 'RETURN_GOOD']);
     assert.match(rows[1].ref, /LOAD/);
     assert.match(rows[2].ref, /CN/);
