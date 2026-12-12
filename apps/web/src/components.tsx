@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useState, type InputHTMLAttribute
 import { ApiError, api, qs, useLoad } from './api';
 
 export type Cap =
-  | 'users.manage' | 'settings.manage' | 'import'
+  | 'users.manage' | 'settings.manage'
   | 'items.view' | 'items.manage' | 'rates.view' | 'rates.manage' | 'rates.propose' | 'items.group'
   | 'stores.view' | 'stores.manage'
   | 'stock.view' | 'stock.receive' | 'stock.adjust' | 'cost.view'

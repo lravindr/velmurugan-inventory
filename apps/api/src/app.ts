@@ -10,7 +10,6 @@ import { storeRoutes } from './routes/stores.js';
 import { itemRoutes } from './routes/items.js';
 import { receiptRoutes } from './routes/receipts.js';
 import { stockRoutes } from './routes/stock.js';
-import { importRoutes } from './routes/imports.js';
 import { dashboardRoutes } from './routes/dashboard.js';
 import { orderRoutes } from './routes/orders.js';
 import { dispatchRoutes } from './routes/dispatch.js';
@@ -53,7 +52,7 @@ export async function buildApp(opts: { logger?: boolean } = {}) {
     await api.register(async (priv) => {
       priv.addHook('preHandler', loadSession);
       for (const routes of [authRoutes, userRoutes, settingRoutes, storeRoutes, itemRoutes,
-                            receiptRoutes, stockRoutes, importRoutes, dashboardRoutes, orderRoutes, dispatchRoutes,
+                            receiptRoutes, stockRoutes, dashboardRoutes, orderRoutes, dispatchRoutes,
                             invoiceRoutes, returnRoutes, reportRoutes]) {
         await priv.register(routes);
       }

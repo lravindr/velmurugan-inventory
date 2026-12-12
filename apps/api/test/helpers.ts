@@ -23,6 +23,9 @@ export async function startTestApp() {
   const { pool } = await import('../src/db.js');
   const { runMigrations } = await import('../src/migrations.js');
   const { buildApp } = await import('../src/app.js');
+  const { tx } = await import('../src/db.js');
+  const { moveStock } = await import('../src/routes/stock.js');
+  const { reconcileReservations } = await import('../src/orders.js');
   await runMigrations(pool);
   await pool.query(
     `INSERT INTO app_user (full_name, username, password_hash, role) VALUES ('Management', $1, $2, 'SUPER_ADMIN')`,
@@ -127,7 +130,20 @@ export async function startTestApp() {
     await pool.end();
   }
 
-  return { app, pool, call, get, post, put, csv, login, adminToken, makeUser, makeItem, receive, stockedItem, makeStore, placeOrder, sql, unique, close };
+  /**
+   * Stock changes outside the app's own flows (there is no manual adjustment screen, R9): moves a batch's sellable
+   * boxes by `change` and, when it drops, cuts reservations the way a write-off does (R14). Returns the cuts.
+   */
+  async function changeStock(batchId: number, change: number) {
+    return tx(async (c) => {
+      await moveStock(c, { batchId, bucket: 'SELLABLE', qty: change, reason: change > 0 ? 'ADJUSTMENT' : 'WRITE_OFF', note: 'test', userId: 1 });
+      if (change > 0) return [];
+      const { sku_id } = (await c.query('SELECT sku_id FROM batch WHERE id = $1', [batchId])).rows[0];
+      return reconcileReservations(c, [sku_id], 1);
+    });
+  }
+
+  return { app, pool, call, get, post, put, csv, login, adminToken, makeUser, makeItem, receive, stockedItem, makeStore, placeOrder, sql, unique, close, changeStock };
 }
 
 export type TestApp = Awaited<ReturnType<typeof startTestApp>>;

@@ -44,7 +44,7 @@ describe('sign-in', () => {
 
   it('lists every capability for a Super Admin', async () => {
     const me = await t.get('/auth/me', t.adminToken);
-    for (const cap of ['users.manage', 'rates.manage', 'stock.adjust', 'stock.receive', 'cost.view', 'import']) {
+    for (const cap of ['users.manage', 'rates.manage', 'stock.adjust', 'stock.receive', 'cost.view']) {
       assert.ok(me.body.caps.includes(cap), cap);
     }
   });
