@@ -137,13 +137,57 @@ export async function startTestApp() {
   async function changeStock(batchId: number, change: number) {
     return tx(async (c) => {
       await moveStock(c, { batchId, bucket: 'SELLABLE', qty: change, reason: change > 0 ? 'ADJUSTMENT' : 'WRITE_OFF', note: 'test', userId: 1 });
-      if (change > 0) return [];
+      // Keep the boxes in step with the batch (R29a): new boxes on top, or the last ones in stock written off.
+      if (change > 0) {
+        await c.query(`INSERT INTO box (batch_id, seq, code)
+                       SELECT b.id, m.top + n, box_code(b.barcode, m.top + n) FROM batch b,
+                              (SELECT coalesce(max(seq), 0) AS top FROM box WHERE batch_id = $1) m, generate_series(1, $2::int) n
+                        WHERE b.id = $1`, [batchId, change]);
+        return [];
+      }
+      await c.query(`UPDATE box SET status = 'WRITTEN_OFF' WHERE id IN
+                       (SELECT id FROM box WHERE batch_id = $1 AND status = 'IN_STOCK' ORDER BY seq DESC LIMIT $2)`, [batchId, -change]);
       const { sku_id } = (await c.query('SELECT sku_id FROM batch WHERE id = $1', [batchId])).rows[0];
       return reconcileReservations(c, [sku_id], 1);
     });
   }
 
-  return { app, pool, call, get, post, put, csv, login, adminToken, makeUser, makeItem, receive, stockedItem, makeStore, placeOrder, sql, unique, close, changeStock };
+  /** Box label codes of a batch (R29a), by batch barcode: those with `status` first, then the rest, in box order. */
+  async function boxCodes(barcode: string, status = 'IN_STOCK') {
+    return (await sql(`SELECT x.code FROM box x JOIN batch b ON b.id = x.batch_id WHERE b.barcode = $1
+                        ORDER BY (x.status = $2) DESC, x.seq`, [barcode, status])).map((r: any) => r.code as string);
+  }
+
+  /** Scans `qty` boxes of a batch onto a truck, one box per scan; returns the last answer, or the first refusal. */
+  async function scanBoxes(loadId: number, token: string, barcode: string, qty = 1) {
+    const codes = await boxCodes(barcode);
+    let last: Res<any> | undefined;
+    for (let n = 0; n < qty; n++) {
+      last = await post(`/loads/${loadId}/scan`, token, { barcode: codes[n] ?? `${barcode}-none` });
+      if (last.status !== 200) return last;
+    }
+    return last!;
+  }
+
+  /** Return entries given as "qty boxes of batch X" become one entry per delivered box of that batch (R29a). */
+  async function boxEntries(entries: any[]) {
+    const used = new Set<string>();
+    const out: any[] = [];
+    for (const e of entries) {
+      if (!e.barcode) { out.push(e); continue; }
+      const codes = (await boxCodes(e.barcode, 'OUT')).filter((c) => !used.has(c));
+      if (codes.length === 0) { out.push(e); continue; }   // not a batch barcode: keep as typed
+      for (let n = 0; n < e.qty; n++) {
+        const code = codes[n] ?? `${e.barcode}-none`;
+        used.add(code);
+        out.push({ ...e, barcode: code, qty: 1 });
+      }
+    }
+    return out;
+  }
+
+  return { app, pool, call, get, post, put, csv, login, adminToken, makeUser, makeItem, receive, stockedItem, makeStore, placeOrder, sql, unique, close,
+           changeStock, boxCodes, scanBoxes, boxEntries };
 }
 
 export type TestApp = Awaited<ReturnType<typeof startTestApp>>;

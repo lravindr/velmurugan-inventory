@@ -72,7 +72,12 @@ export async function createReceipt(c: pg.PoolClient, userId: number, h: Receipt
       `INSERT INTO stock_ledger (batch_id, bucket, qty_change, reason, ref_type, ref_id, user_id)
        VALUES ($1, 'SELLABLE', $2, $3, 'receipt', $4, $5)`,
       [batch.id, l.qty, h.is_opening ? 'OPENING' : 'RECEIPT', receipt.id, userId]);
-    batches.push({ ...batch, qty: l.qty, joined: !!same, sku_id: sku.id, needs_rates: !sku.rated });
+    // One label code per box (R29a): numbering continues when boxes join the batch.
+    const firstSeq = (await one(c, 'SELECT coalesce(max(seq), 0) + 1 AS n FROM box WHERE batch_id = $1', [batch.id])).n;
+    await c.query(`INSERT INTO box (batch_id, seq, code)
+                   SELECT $1, n, box_code($2, n) FROM generate_series($3::int, $3::int + $4::int - 1) n`,
+      [batch.id, batch.barcode, firstSeq, l.qty]);
+    batches.push({ ...batch, qty: l.qty, joined: !!same, first_box: firstSeq, sku_id: sku.id, needs_rates: !sku.rated });
   }
   await audit(c, userId, h.is_opening ? 'OPENING_STOCK' : 'RECEIVE', 'receipt', receipt.id, { header: h, lines });
   return { id: receipt.id, receipt_no: receipt.receipt_no, batches };

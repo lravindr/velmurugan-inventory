@@ -169,7 +169,8 @@ export function ReceiveReturn() {
 
   const got = (lineId: number) => entries.filter((e) => e.return_line_id === lineId).reduce((s, e) => s + e.qty, 0);
   const add = (e: Entry) => {
-    const same = entries.find((x) => x.return_line_id === e.return_line_id && x.barcode === e.barcode && x.condition === e.condition);
+    // Box scans stay one entry per box (R29a); only "no barcode" boxes are counted together.
+    const same = !e.barcode && entries.find((x) => x.return_line_id === e.return_line_id && !x.barcode && x.condition === e.condition);
     setEntries(same ? entries.map((x) => (x === same ? { ...x, qty: x.qty + e.qty } : x)) : [...entries, e]);
   };
   const scan = async (ev: FormEvent) => {
@@ -177,9 +178,11 @@ export function ReceiveReturn() {
     const barcode = code.trim();
     if (!barcode) return;
     setCode('');
-    const n = Number(boxes) || 1;
+    const n = 1;   // each returned box is scanned on its own (R29a)
     try {
       const b = await api(`/batches/lookup${qs({ barcode })}`);
+      if (!b.box) throw new Error(`that's a batch number: scan the box's own label (like ${barcode}-01)`);
+      if (entries.some((x) => x.barcode === barcode)) throw new Error('this box is already scanned');
       const line = cn.lines.find((l: any) => l.sku_id === b.sku_id && l.qty - got(l.id) >= n);
       if (!line) {
         const any = cn.lines.find((l: any) => l.sku_id === b.sku_id);
@@ -187,8 +190,7 @@ export function ReceiveReturn() {
       }
       const goodOk = condition === 'GOOD' && !b.expired;
       add({ return_line_id: line.id, barcode, condition: goodOk ? 'GOOD' : 'DAMAGED', qty: n });
-      setLast({ ok: true, text: `✓ ${n} × ${line.item_name} (MRP ${num(line.mrp)}) · ${goodOk ? 'good, back to stock' : b.expired ? 'batch expired → written off' : 'damaged/expired → written off'}` });
-      setBoxes('1');
+      setLast({ ok: true, text: `✓ Box ${barcode} · ${line.item_name} (MRP ${num(line.mrp)}) · ${goodOk ? 'good, back to stock' : b.expired ? 'batch expired → written off' : 'damaged/expired → written off'}` });
     } catch (err: any) {
       setLast({ ok: false, text: `✗ ${barcode}: ${err.message}` });
     } finally {
@@ -207,7 +209,7 @@ export function ReceiveReturn() {
         {cn.note && <p style={{ marginTop: 0 }}>Note: {cn.note}</p>}
         <form onSubmit={scan} className="toolbar">
           <input ref={input} value={code} onChange={(e) => setCode(e.target.value)} placeholder="Scan a box label…" autoFocus style={{ fontSize: 20, width: 300 }} />
-          <label className="row">Boxes <NumberInput value={boxes} onChange={setBoxes} style={{ width: 60 }} /></label>
+          <label className="row" title="For boxes whose label is missing (+ No barcode)">Boxes without a label <NumberInput value={boxes} onChange={setBoxes} style={{ width: 60 }} /></label>
           <label className="row"><input type="radio" checked={condition === 'GOOD'} onChange={() => setCondition('GOOD')} /> Good</label>
           <label className="row"><input type="radio" checked={condition === 'DAMAGED'} onChange={() => setCondition('DAMAGED')} /> Damaged / expired (write off)</label>
           <button type="submit" disabled={!code.trim()}>Add</button>

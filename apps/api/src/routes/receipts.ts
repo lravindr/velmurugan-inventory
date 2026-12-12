@@ -190,7 +190,10 @@ export async function receiptRoutes(app: FastifyInstance) {
     const batches = await rows(pool, `
       SELECT b.id, b.barcode, to_char(b.expiry_month, 'MM/YYYY') AS expiry, b.received_qty, b.sellable_qty,
              CASE WHEN $2 THEN b.cost_per_box END AS cost_per_box,
-             s.mrp, s.r1 IS NOT NULL AS rated, i.name AS item, i.unit, i.content, mf.name AS manufacturer
+             s.mrp, s.r1 IS NOT NULL AS rated, i.name AS item, i.unit, i.content, mf.name AS manufacturer,
+             -- Every box's own label code (R29a), and where it is now.
+             coalesce((SELECT json_agg(json_build_object('seq', x.seq, 'code', x.code, 'status', x.status) ORDER BY x.seq)
+                         FROM box x WHERE x.batch_id = b.id), '[]') AS boxes
         FROM batch b JOIN sku s ON s.id = b.sku_id JOIN item i ON i.id = s.item_id
         JOIN manufacturer mf ON mf.id = i.manufacturer_id
        WHERE b.receipt_id = $1 ORDER BY b.id`, [id, can(req, 'cost.view')]);
@@ -267,7 +270,7 @@ export async function receiptRoutes(app: FastifyInstance) {
       receipt.batches.forEach((bt: any, n: number) => { if (b.lines.some((f) => f.index === n && f.rates)) bt.needs_rates = false; });
       await c.query(`UPDATE receipt_request SET status = 'APPROVED', decided_by = $2, decided_at = now(), receipt_id = $3, payload = $4,
                              manufacturer_id = (SELECT manufacturer_id FROM receipt WHERE id = $3), posted = $5 WHERE id = $1`,
-        [id, req.user.id, receipt.id, JSON.stringify(body), JSON.stringify(receipt.batches.map((bt: any) => ({ batch_id: bt.id, qty: bt.qty })))]);
+        [id, req.user.id, receipt.id, JSON.stringify(body), JSON.stringify(receipt.batches.map((bt: any) => ({ batch_id: bt.id, qty: bt.qty, first_box: bt.first_box })))]);
       await audit(c, req.user.id, 'APPROVE_RECEIPT', 'receipt_request', id, { receipt_id: receipt.id, fixes: b.lines });
       return receipt;
     });
@@ -336,7 +339,7 @@ export async function receiptRoutes(app: FastifyInstance) {
         await c.query(`INSERT INTO receipt_request (manufacturer_id, payload, requested_by, truck_id, status, decided_by, decided_at, receipt_id, posted)
                        VALUES ($1, $2, $3, $4, 'APPROVED', $3, now(), $5, $6)`,
           [t.manufacturer_id, JSON.stringify(body), req.user.id, t.id, receipt.id,
-           JSON.stringify(receipt.batches.map((bt: any) => ({ batch_id: bt.id, qty: bt.qty })))]);
+           JSON.stringify(receipt.batches.map((bt: any) => ({ batch_id: bt.id, qty: bt.qty, first_box: bt.first_box })))]);
         return { posted: true, ...receipt };
       });
     }
