@@ -44,13 +44,13 @@ export async function stockRoutes(app: FastifyInstance) {
       SELECT s.id AS sku_id, s.mrp, s.r1 IS NOT NULL AS rated, i.id AS item_id, i.name AS item, i.unit,
              i.content, i.item_group, i.min_stock, m.name AS manufacturer,
              st.physical_qty, st.reserved_qty, st.physical_qty - st.reserved_qty AS available_qty,
-             st.expired_qty, st.inspection_qty,
+             st.expired_qty, st.inspection_qty, st.pending_qty,
              (i.min_stock IS NOT NULL AND st.physical_qty - st.reserved_qty < i.min_stock) AS low_stock
         FROM sku s JOIN sku_stock st ON st.sku_id = s.id
         JOIN item i ON i.id = s.item_id JOIN manufacturer m ON m.id = i.manufacturer_id
        WHERE ($1::int IS NULL OR i.manufacturer_id = $1)
          AND ($2::text IS NULL OR i.name ILIKE '%' || $2 || '%' OR i.item_group ILIKE '%' || $2 || '%')
-         AND ($3::boolean IS NOT TRUE OR st.physical_qty + st.expired_qty + st.inspection_qty > 0)
+         AND ($3::boolean IS NOT TRUE OR st.physical_qty + st.expired_qty + st.inspection_qty + st.pending_qty > 0)
          AND ($4::text IS NULL OR i.item_group = $4)
          -- A Sales Rep sees only what can be ordered now: free boxes of rated, active items.
          AND (NOT $5 OR (st.physical_qty - st.reserved_qty > 0 AND s.r1 IS NOT NULL AND i.active AND m.active))

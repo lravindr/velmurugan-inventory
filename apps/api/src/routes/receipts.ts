@@ -45,7 +45,7 @@ type ReceiptBody = z.infer<typeof receiptBody>;
  * Creates any new items the lines name, then posts the receipt. A new item whose name is already used by the
  * same company is refused, so a duplicate isn't created by mistake; two lines with the same new name share one item.
  */
-async function postReceipt(c: pg.PoolClient, receivedBy: number, b: ReceiptBody, approvedBy?: number, truck?: any) {
+async function postReceipt(c: pg.PoolClient, receivedBy: number, b: ReceiptBody, approvedBy?: number, truck?: any, approved = true) {
   let manufacturerId = b.manufacturer_id;
   if (b.new_manufacturer) {
     const dup = await one(c, 'SELECT name FROM manufacturer WHERE upper(name) = $1', [b.new_manufacturer.name]);
@@ -89,7 +89,7 @@ async function postReceipt(c: pg.PoolClient, receivedBy: number, b: ReceiptBody,
   }
   // The truck's first approved part creates its receipt (and number); later parts add to it.
   const into = truck?.receipt_id ? await one(c, 'SELECT id, receipt_no FROM receipt WHERE id = $1', [truck.receipt_id]) : undefined;
-  const receipt = await createReceipt(c, receivedBy, { ...b, manufacturer_id: manufacturerId! }, lines, into);
+  const receipt = await createReceipt(c, receivedBy, { ...b, manufacturer_id: manufacturerId! }, lines, into, approved);
   if (truck && !truck.receipt_id) {
     await c.query('UPDATE truck SET receipt_id = $2 WHERE id = $1', [truck.id, receipt.id]);
     truck.receipt_id = receipt.id;
@@ -104,18 +104,22 @@ const truckHeader = (t: any) => ({
   ...(t.manufacturer_id ? { manufacturer_id: t.manufacturer_id } : { new_manufacturer: { name: t.new_manufacturer } }),
 });
 
-/** Runs the posting and rolls it back: catches every mistake (past expiry, wrong company, duplicate name) up front. */
-class DryRun extends Error {}
-async function checkReceipt(userId: number, b: ReceiptBody, truckId?: number) {
-  try {
-    await tx(async (c) => {
-      const truck = truckId ? await one(c, 'SELECT * FROM truck WHERE id = $1 FOR UPDATE', [truckId]) : undefined;
-      await postReceipt(c, userId, b, undefined, truck);
-      throw new DryRun();
-    });
-  } catch (e) {
-    if (!(e instanceof DryRun)) throw e;
-  }
+/**
+ * Puts the goods into stock as the truck is unloaded (R11b): batch numbers, box codes and labels at once. A Receiving
+ * Agent's boxes wait for the Super Admin, who approves the prices and so releases them for reservation; a Super
+ * Admin's own boxes are released straight away. Each send is one approval record.
+ */
+async function receiveGoods(c: pg.PoolClient, req: FastifyRequest, body: ReceiptBody, truck?: any) {
+  const approved = can(req, 'items.manage');
+  const receipt = await postReceipt(c, req.user.id, body, undefined, truck, approved);
+  const posted = receipt.batches.map((bt: any) => ({ batch_id: bt.id, qty: bt.qty, first_box: bt.first_box }));
+  const r = await one(c,
+    `INSERT INTO receipt_request (manufacturer_id, payload, requested_by, truck_id, receipt_id, posted, status, decided_by, decided_at)
+     VALUES ((SELECT manufacturer_id FROM receipt WHERE id = $5), $1, $2, $3, $5, $4, $6, CASE WHEN $6 = 'APPROVED' THEN $2::int END,
+             CASE WHEN $6 = 'APPROVED' THEN now() END) RETURNING id`,
+    [JSON.stringify(body), req.user.id, truck?.id ?? null, JSON.stringify(posted), receipt.id, approved ? 'APPROVED' : 'PENDING']);
+  await audit(c, req.user.id, 'RECEIVE', 'receipt_request', r.id, { receipt_id: receipt.id, truck_id: truck?.id ?? null, lines: body.lines.length });
+  return { ...receipt, request_id: r.id, pending: !approved, posted: approved, boxes: body.lines.reduce((t, l) => t + l.qty, 0) };
 }
 
 async function pendingReceiptRequest(c: pg.PoolClient, id: number) {
@@ -127,7 +131,7 @@ async function pendingReceiptRequest(c: pg.PoolClient, id: number) {
 
 // A part of a truck (R11e) shows the truck as it is now: its manufacturer may have been created by an earlier part.
 const REQUEST_SQL = `
-  SELECT rr.id, rr.status, rr.payload, rr.requested_at, rr.decided_at, rr.reject_reason, rr.receipt_id,
+  SELECT rr.id, rr.status, rr.payload, rr.posted, rr.requested_at, rr.decided_at, rr.reject_reason, rr.receipt_id,
          rr.requested_by AS requested_by_id, rq.full_name AS requested_by, dc.full_name AS decided_by,
          coalesce(tk.manufacturer_id, rr.manufacturer_id) AS manufacturer_id,
          coalesce(m.name, tk.new_manufacturer, rr.payload->'new_manufacturer'->>'name') AS manufacturer,
@@ -141,20 +145,21 @@ const REQUEST_SQL = `
     LEFT JOIN receipt rc ON rc.id = rr.receipt_id LEFT JOIN receipt trc ON trc.id = tk.receipt_id`;
 
 /**
- * Adds item names to a stored request's lines so the approver sees what each line is, plus — for the Super Admin —
- * the item + MRP's current rates and the last cost paid, to decide whether rates need changing.
+ * The lines of an approval request as they went into stock (item, MRP, expiry, boxes, cost) plus — for the Super
+ * Admin — the item + MRP's current rates and the last cost paid before, to decide R1/R2/R3.
  */
 async function withItemNames(r: any, showCost: boolean, showRates: boolean) {
-  const ids = r.payload.lines.map((l: any) => l.item_id).filter((x: any) => x !== undefined && x !== null);
-  const items = ids.length ? await rows(pool, 'SELECT id, name, unit, content, item_group FROM item WHERE id = ANY($1)', [ids]) : [];
-  const byId = new Map(items.map((i: any) => [i.id, i]));
-  const lines = await Promise.all(r.payload.lines.map(async (l: any) => {
-    const sku = showRates && l.item_id ? await one(pool, `
-      SELECT s.r1, s.r2, s.r3,
-             (SELECT b.cost_per_box FROM batch b WHERE b.sku_id = s.id AND b.cost_per_box IS NOT NULL ORDER BY b.id DESC LIMIT 1) AS last_cost
-        FROM sku s WHERE s.item_id = $1 AND s.mrp = $2`, [l.item_id, l.mrp]) : null;
-    return { ...l, item: l.item_id ? byId.get(l.item_id) ?? null : null, cost_per_box: showCost ? l.cost_per_box ?? null : undefined,
-             current: showRates ? { r1: sku?.r1 ?? null, r2: sku?.r2 ?? null, r3: sku?.r3 ?? null, last_cost: sku?.last_cost ?? null } : undefined };
+  if (!r.posted) return r;
+  const lines = await Promise.all(r.posted.map(async (p: any) => {
+    const b = await one(pool, `
+      SELECT b.sku_id, to_char(b.expiry_month, 'YYYY-MM') AS expiry, b.cost_per_box, s.mrp, s.r1, s.r2, s.r3,
+             i.name, i.unit, i.content, i.item_group,
+             (SELECT x.cost_per_box FROM batch x WHERE x.sku_id = b.sku_id AND x.cost_per_box IS NOT NULL AND x.receipt_id <> b.receipt_id
+               ORDER BY x.id DESC LIMIT 1) AS last_cost
+        FROM batch b JOIN sku s ON s.id = b.sku_id JOIN item i ON i.id = s.item_id WHERE b.id = $1`, [p.batch_id]);
+    return { sku_id: b.sku_id, item: { name: b.name, unit: b.unit, content: b.content, item_group: b.item_group }, mrp: Number(b.mrp),
+             expiry: b.expiry, qty: p.qty, cost_per_box: showCost ? b.cost_per_box : undefined,
+             current: showRates ? { r1: b.r1, r2: b.r2, r3: b.r3, last_cost: b.last_cost } : undefined };
   }));
   return { ...r, payload: { ...r.payload, lines } };
 }
@@ -198,8 +203,9 @@ export async function receiptRoutes(app: FastifyInstance) {
         JOIN manufacturer mf ON mf.id = i.manufacturer_id
        WHERE b.receipt_id = $1 ORDER BY b.id`, [id, can(req, 'cost.view')]);
     // A truck received in parts (R11e): what each approved part put into stock, so its labels print just those boxes.
-    const parts = await rows(pool, `SELECT id, decided_at, posted FROM receipt_request
-                                     WHERE receipt_id = $1 AND status = 'APPROVED' AND posted IS NOT NULL ORDER BY decided_at, id`, [id]);
+    // Labels can be printed at once, so every part is listed, waiting or approved.
+    const parts = await rows(pool, `SELECT id, status, requested_at, decided_at, posted FROM receipt_request
+                                     WHERE receipt_id = $1 AND posted IS NOT NULL ORDER BY id`, [id]);
     return { ...receipt, batches, parts };
   });
 
@@ -208,17 +214,7 @@ export async function receiptRoutes(app: FastifyInstance) {
     const b = receiptBody.parse(req.body);
     // Only Admins and Super Admins group items (R11d).
     if (!can(req, 'items.group')) b.lines = b.lines.map((l) => (l.new_item ? { ...l, new_item: { ...l.new_item, item_group: '' } } : l));
-    // Every receipt waits, whole, for a Super Admin (R11b): until then there is no stock, barcode or label.
-    // A Super Admin's own receipts post at once.
-    if (!can(req, 'items.manage')) {
-      await checkReceipt(req.user.id, b);
-      const r = await one(pool,
-        `INSERT INTO receipt_request (manufacturer_id, payload, requested_by) VALUES ($1, $2, $3) RETURNING id`,
-        [b.manufacturer_id ?? null, JSON.stringify(b), req.user.id]);
-      await audit(pool, req.user.id, 'REQUEST_RECEIPT', 'receipt_request', r.id, b);
-      return { pending: true, request_id: r.id };
-    }
-    return tx((c) => postReceipt(c, req.user.id, b));
+    return tx((c) => receiveGoods(c, req, b));
   });
 
   app.get('/receipt-requests', async (req) => {
@@ -233,16 +229,15 @@ export async function receiptRoutes(app: FastifyInstance) {
   });
 
   /**
-   * Approve: a Super Admin may first correct a new item (name, unit, content, group) or, when it turns out to be an
-   * item that already exists, point the line at that item instead, and may set R1/R2/R3 for any line's item + MRP
-   * (e.g. when the cost has changed). The receipt is posted in the receiver's name.
+   * Approve (R11b): the Super Admin only confirms or changes R1/R2/R3 — required where the item + MRP has no rates yet —
+   * and so releases the boxes for reservation. The goods are already in stock and labelled, so nothing else changes.
    */
   app.post('/receipt-requests/:id/approve', async (req) => {
     requireCap(req, 'items.manage');
     const id = Number((req.params as any).id);
-    const b = z.object({ manufacturer_id: z.number().int().optional(), new_manufacturer: z.object({ name: z.string().trim().min(1).transform(upper) }).optional(), lines: z.array(z.object({
-      index: z.number().int().min(0), item_id: z.number().int().optional(), new_item: newItem.optional(),
-      rates: z.object({ r1: z.number().positive().multipleOf(0.01), r2: z.number().positive().multipleOf(0.01), r3: z.number().positive().multipleOf(0.01) }).optional(),
+    const money = z.number().positive().multipleOf(0.01);
+    const b = z.object({ lines: z.array(z.object({
+      index: z.number().int().min(0), rates: z.object({ r1: money, r2: money, r3: money }).optional(),
     })).default([]) }).parse(req.body ?? {});
     for (const f of b.lines) {
       const err = f.rates && rateOrderError(f.rates.r1, f.rates.r2, f.rates.r3);
@@ -250,55 +245,21 @@ export async function receiptRoutes(app: FastifyInstance) {
     }
     return tx(async (c) => {
       const r = await pendingReceiptRequest(c, id);
-      // A part of a truck is received under the truck's header as it is now (its manufacturer may have been created
-      // by an earlier part); a one-off receipt carries its own header.
-      const truck = r.truck_id ? await one(c, 'SELECT * FROM truck WHERE id = $1 FOR UPDATE', [r.truck_id]) : undefined;
-      const body = receiptBody.parse(truck ? { ...truckHeader(truck), lines: r.payload.lines } : r.payload);
-      // A new manufacturer can be corrected, or turn out to be one we already have.
-      if (body.new_manufacturer && b.manufacturer_id !== undefined) { body.manufacturer_id = b.manufacturer_id; delete body.new_manufacturer; }
-      else if (body.new_manufacturer && b.new_manufacturer) body.new_manufacturer = b.new_manufacturer;
-      for (const fix of b.lines) {
-        const line = body.lines[fix.index];
-        if (!line) throw new HttpError(400, `There is no line ${fix.index + 1}`);
-        if (fix.item_id === undefined && !fix.new_item) continue;
-        if (!line.new_item) throw new HttpError(400, `Line ${fix.index + 1} is not a new item`);
-        if (fix.item_id !== undefined) { line.item_id = fix.item_id; delete line.new_item; }
-        else if (fix.new_item) line.new_item = fix.new_item;
+      if (!r.posted) throw new HttpError(409, 'This receipt was entered before boxes were labelled at unloading; enter it again');
+      for (const [n, p] of (r.posted as any[]).entries()) {
+        const { sku_id } = await one(c, 'SELECT sku_id FROM batch WHERE id = $1', [p.batch_id]);
+        const rates = b.lines.find((f) => f.index === n)?.rates;
+        if (rates) await setRates(c, sku_id, rates, req.user.id);
+        else if ((await one(c, 'SELECT r1 FROM sku WHERE id = $1', [sku_id])).r1 === null) {
+          throw new HttpError(400, `Line ${n + 1}: set R1/R2/R3 — this item + MRP has no rates yet`);
+        }
+        await c.query('UPDATE box SET approved = true WHERE batch_id = $1 AND seq >= $2 AND seq < $2 + $3',
+          [p.batch_id, p.first_box ?? 1, p.qty]);
       }
-      const receipt = await postReceipt(c, r.requested_by, body, req.user.id, truck);
-      for (const fix of b.lines.filter((f) => f.rates)) await setRates(c, receipt.batches[fix.index].sku_id, fix.rates!, req.user.id);
-      receipt.batches.forEach((bt: any, n: number) => { if (b.lines.some((f) => f.index === n && f.rates)) bt.needs_rates = false; });
-      await c.query(`UPDATE receipt_request SET status = 'APPROVED', decided_by = $2, decided_at = now(), receipt_id = $3, payload = $4,
-                             manufacturer_id = (SELECT manufacturer_id FROM receipt WHERE id = $3), posted = $5 WHERE id = $1`,
-        [id, req.user.id, receipt.id, JSON.stringify(body), JSON.stringify(receipt.batches.map((bt: any) => ({ batch_id: bt.id, qty: bt.qty, first_box: bt.first_box })))]);
-      await audit(c, req.user.id, 'APPROVE_RECEIPT', 'receipt_request', id, { receipt_id: receipt.id, fixes: b.lines });
-      return receipt;
-    });
-  });
-
-  app.post('/receipt-requests/:id/reject', async (req) => {
-    requireCap(req, 'items.manage');
-    const id = Number((req.params as any).id);
-    const b = z.object({ reason: z.string().trim().min(1, 'Give a reason for rejecting') }).parse(req.body);
-    return tx(async (c) => {
-      await pendingReceiptRequest(c, id);
-      await c.query("UPDATE receipt_request SET status = 'REJECTED', decided_by = $2, decided_at = now(), reject_reason = $3 WHERE id = $1",
-        [id, req.user.id, b.reason]);
-      await audit(c, req.user.id, 'REJECT_RECEIPT', 'receipt_request', id, { reason: b.reason });
-      return { ok: true };
-    });
-  });
-
-  // The person who entered it can withdraw it (e.g. to fix a mistake and enter it again).
-  app.post('/receipt-requests/:id/withdraw', async (req) => {
-    requireCap(req, 'stock.receive');
-    const id = Number((req.params as any).id);
-    return tx(async (c) => {
-      const r = await pendingReceiptRequest(c, id);
-      if (r.requested_by !== req.user.id && !can(req, 'items.manage')) throw new HttpError(403, 'Only the person who entered it can withdraw it');
-      await c.query("UPDATE receipt_request SET status = 'WITHDRAWN', decided_by = $2, decided_at = now() WHERE id = $1", [id, req.user.id]);
-      await audit(c, req.user.id, 'WITHDRAW_RECEIPT', 'receipt_request', id, {});
-      return { ok: true };
+      await c.query("UPDATE receipt_request SET status = 'APPROVED', decided_by = $2, decided_at = now() WHERE id = $1", [id, req.user.id]);
+      await audit(c, req.user.id, 'APPROVE_RECEIPT', 'receipt_request', id, { receipt_id: r.receipt_id, rates: b.lines });
+      const rc = await one(c, 'SELECT id, receipt_no FROM receipt WHERE id = $1', [r.receipt_id]);
+      return { ok: true, ...rc };
     });
   });
 
@@ -323,32 +284,14 @@ export async function receiptRoutes(app: FastifyInstance) {
     return t;
   }
 
-  /**
-   * Sends some of a truck's lines for approval as one part. A Super Admin's own parts go into stock at once.
-   * Mistakes (past expiry, wrong company, duplicate name) are caught here, not at approval.
-   */
+  /** One part of a truck: into stock and labelled now; released for reservation when the Super Admin approves it. */
   async function sendPart(req: FastifyRequest, truckId: number, rawLines: unknown) {
     let { lines } = partBody.parse({ lines: rawLines });
     if (!can(req, 'items.group')) lines = lines.map((l) => (l.new_item ? { ...l, new_item: { ...l.new_item, item_group: '' } } : l));
-    const truck = await tx((c) => openTruck(c, req, truckId));
-    const body = receiptBody.parse({ ...truckHeader(truck), lines });
-    if (can(req, 'items.manage')) {
-      return tx(async (c) => {
-        const t = await openTruck(c, req, truckId);
-        const receipt = await postReceipt(c, req.user.id, body, req.user.id, t);
-        await c.query(`INSERT INTO receipt_request (manufacturer_id, payload, requested_by, truck_id, status, decided_by, decided_at, receipt_id, posted)
-                       VALUES ($1, $2, $3, $4, 'APPROVED', $3, now(), $5, $6)`,
-          [t.manufacturer_id, JSON.stringify(body), req.user.id, t.id, receipt.id,
-           JSON.stringify(receipt.batches.map((bt: any) => ({ batch_id: bt.id, qty: bt.qty, first_box: bt.first_box })))]);
-        return { posted: true, ...receipt };
-      });
-    }
-    await checkReceipt(req.user.id, body, truckId);
-    const r = await one(pool,
-      `INSERT INTO receipt_request (manufacturer_id, payload, requested_by, truck_id) VALUES ($1, $2, $3, $4) RETURNING id`,
-      [truck.manufacturer_id, JSON.stringify(body), req.user.id, truckId]);
-    await audit(pool, req.user.id, 'REQUEST_RECEIPT', 'receipt_request', r.id, { truck_id: truckId, lines: body.lines.length });
-    return { pending: true, request_id: r.id };
+    return tx(async (c) => {
+      const t = await openTruck(c, req, truckId);
+      return receiveGoods(c, req, receiptBody.parse({ ...truckHeader(t), lines }), t);
+    });
   }
 
   // A truck has arrived: its header is entered once; lines follow in parts.

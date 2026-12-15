@@ -42,7 +42,7 @@ export function Stock() {
           <input placeholder="Search item" value={q} onChange={(e) => setQ(e.target.value)} />
           {!repView && <label className="row"><input type="checkbox" checked={inStock} onChange={(e) => setInStock(e.target.checked)} /> Only with stock</label>}
           <span className="grow" />
-          <span className="muted">{repView ? 'Items you can order now: boxes free to reserve.' : 'Available = Physical − Reserved. Expired stock is not counted as physical.'}</span>
+          <span className="muted">{repView ? 'Items you can order now: boxes free to reserve.' : 'Available = Physical − Reserved. Physical leaves out expired boxes and boxes waiting for price approval.'}</span>
         </div>
         <Loading loading={loading && !stock} error={error} />
         {stock && (stock.length === 0 ? <Empty /> : (
@@ -51,6 +51,7 @@ export function Stock() {
               <thead><tr>
                 <th>Company</th><th>Group</th><th>Item</th><th>Unit</th><th className="n">MRP</th>
                 {!repView && <><th>Rates</th><th className="n">Physical</th><th className="n">Reserved</th></>}<th className="n">Available</th>
+                {!repView && <th className="n" title="Received and labelled, waiting for the Super Admin to approve the prices">Waiting approval</th>}
                 {!repView && <th className="n">Expired</th>}
               </tr></thead>
               <tbody>
@@ -60,6 +61,7 @@ export function Stock() {
                     {!repView && <><td>{s.rated ? <span className="tag ok">set</span> : <span className="tag warn">not set</span>}</td>
                     <td className="n">{num(s.physical_qty)}</td><td className="n">{num(s.reserved_qty)}</td></>}
                     <td className="n"><b>{num(s.available_qty)}</b>{!repView && s.low_stock && <span className="tag warn" style={{ marginLeft: 4 }}>low</span>}</td>
+                    {!repView && <td className="n">{s.pending_qty ? <span className="tag warn">{num(s.pending_qty)}</span> : ''}</td>}
                     {!repView && <td className="n">{s.expired_qty ? num(s.expired_qty) : ''}</td>}
                   </tr>
                 ))}
