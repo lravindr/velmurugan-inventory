@@ -84,27 +84,28 @@
     proposer sees). One pending proposal per item + MRP (a newer one replaces it); the
     proposer can withdraw it. A Super Admin's own edits apply directly, also while approving
     a receipt. Every proposal, approval and rejection is in the activity log.
-11b. **Every receipt is approved by a Super Admin.** The Receiving Agent enters each line
-    (item, MRP, expiry, boxes, cost per box) and can add new items and manufacturers there
-    — there is no "New item" or "New manufacturer" on the Items page. The whole receipt
-    waits on the Super Admin's **Approvals** page; until it is approved nothing exists (no
-    receipt number, barcode, labels or stock, and reps can't reserve it). Reviewing, the
-    Super Admin sees each line's cost against the last cost paid and the current R1/R2/R3,
-    can set new rates for any line's item + MRP, can correct a new item's name, group, unit
-    or content, and can correct a new manufacturer or point it at an existing one, then approves (posted in the receiver's name) or rejects
-    with a reason. The receiver can withdraw it. A name already in use is refused. A Super
-    Admin's own receipts post at once.
+11b. **Goods are labelled as they are unloaded; the Super Admin approves the prices**
+    (product owner, Dec 2026). The Receiving Agent enters each line (product and manufacturer,
+    MRP, expiry, boxes, cost per box) — new items and manufacturers are created there — and
+    the boxes go into stock at once with their batch number and box codes, so labels are
+    printed straight away. They are in the warehouse but **not available**: reps can't order
+    them and they can't be loaded. The Super Admin's approval only confirms or changes
+    **R1/R2/R3** (required where the item + MRP has no rates yet) and releases the boxes for
+    reservation; reps then book all future orders of that item + MRP at those rates. There
+    is no rejecting and no editing of the goods at approval. A Super Admin's own receipts are
+    available at once.
 11e. **A truck can be received in parts** (product owner, Dec 2026). A delivery is identified
     by **vehicle number + date** (a truck never delivers twice in one day). The Receiving
-    Agent enters the truck once, then sends lines for approval as they unload — e.g. the 10
-    boxes a customer is waiting for first — while the rest is still coming off. Each part is
-    approved on its own. The truck has **one receipt number**, given when its first part is
-    approved; later parts add to it, and boxes of the same item + MRP + expiry + cost join
-    the same batch and barcode. Labels can be printed part by part. **Truck done** sends any
-    remaining lines and closes the truck; entering the same vehicle and date again continues
-    an open truck and is refused once it is done. A new manufacturer or new item created by
-    one part is reused by the truck's later parts. Only the person who entered the truck (or
-    a Super Admin) adds to it; a Super Admin's own parts go into stock at once.
+    Agent enters the truck once, then sends lines as they unload — e.g. the 10 boxes a
+    customer is waiting for first — while the rest is still coming off. Each part is in stock
+    and labelled at once; its prices are approved on its own (R11b). The truck has **one
+    receipt number**, given with its first part; later parts add to it, and boxes of the same
+    item + MRP + expiry + cost join the same batch and barcode, box numbers continuing.
+    Labels can be printed part by part. **Truck done** sends any remaining lines and closes
+    the truck; entering the same vehicle and date again continues an open truck and is
+    refused once it is done. A new manufacturer or new item created by one part is reused by
+    the truck's later parts. Only the person who entered the truck (or a Super Admin) adds to
+    it; a Super Admin's own parts are available at once.
 11c. **Fixed once created.** A manufacturer's name can't be changed (it can be made
     inactive), and an item's manufacturer can't change. An MRP exists only once stock with
     that MRP has been received; it can't be added ahead of stock. Item name, unit, content,
@@ -130,10 +131,10 @@
 | Items (edit, inactive), retire manufacturers | ✓ | | | | |
 | Item grouping | ✓ | ✓ | | | |
 | Rate Update (R1/R2/R3) | ✓ | view, propose (R11a) | | | |
-| Approve price proposals and receipts | ✓ | | | | |
+| Approve price proposals, and receipt prices (releases the stock) | ✓ | | | | |
 | Near expiry and expired write-offs (dashboard) | ✓ | | | | |
 | Stores, areas, districts | ✓ | ✓ | add (stores at R1) | | |
-| Receive stock (with cost; waits for approval) | ✓ | | | ✓ | |
+| Receive and label stock (with cost; orderable after price approval) | ✓ | | | ✓ | |
 | Dashboard | ✓ | ✓ | | | |
 | View available stock (Stock screen) | ✓ | ✓ | ✓ | | |
 | Stores screen (view) | ✓ | ✓ | ✓ | | |

@@ -50,7 +50,8 @@ async function oldestFirst(db: pg.PoolClient | pg.Pool, skuId: number, need: num
   const batches = await rows(db, `
     SELECT b.id, b.barcode, to_char(b.expiry_month, 'MM/YYYY') AS expiry,
            b.sellable_qty - coalesce((SELECT sum(sc.qty) FROM load_scan sc JOIN load_line ll ON ll.id = sc.load_line_id
-                                       WHERE sc.batch_id = b.id AND ll.load_open), 0)::int AS free
+                                       WHERE sc.batch_id = b.id AND ll.load_open), 0)::int
+             - (SELECT count(*) FROM box x WHERE x.batch_id = b.id AND NOT x.approved AND x.status = 'IN_STOCK')::int AS free
       FROM batch b
      WHERE b.sku_id = $1 AND NOT batch_is_expired(b.expiry_month) AND b.sellable_qty > 0
      ORDER BY b.expiry_month, b.id`, [skuId]);
@@ -277,7 +278,7 @@ export async function dispatchRoutes(app: FastifyInstance) {
     const b = z.object({ barcode: z.string().trim().min(1) }).parse(req.body);
     return tx(async (c) => {
       await lockOpenLoad(c, id);
-      const box = await one(c, `SELECT x.id, x.code, x.status, b.id AS batch_id, b.barcode, b.sku_id, b.sellable_qty,
+      const box = await one(c, `SELECT x.id, x.code, x.status, x.approved, b.id AS batch_id, b.barcode, b.sku_id, b.sellable_qty,
                                        batch_is_expired(b.expiry_month) AS expired, i.name AS item, k.mrp
                                   FROM box x JOIN batch b ON b.id = x.batch_id JOIN sku k ON k.id = b.sku_id JOIN item i ON i.id = k.item_id
                                  WHERE x.code = $1 FOR UPDATE OF x, b`, [b.barcode]);
@@ -289,6 +290,7 @@ export async function dispatchRoutes(app: FastifyInstance) {
       if (box.status === 'ON_TRUCK') throw new HttpError(409, `Box ${box.code} is already scanned onto a truck`);
       if (box.status !== 'IN_STOCK') throw new HttpError(409, `Box ${box.code} is not in the warehouse (${box.status === 'OUT' ? 'already delivered' : 'written off'})`);
       if (box.expired) throw new HttpError(400, `Box ${box.code} has expired — do not load it`);
+      if (!box.approved) throw new HttpError(409, `Box ${box.code} is waiting for the Super Admin's approval — it can't go out yet`);
       const lines = (await loadLines(c, id)).filter((l) => l.sku_id === box.sku_id);
       if (lines.length === 0) throw new HttpError(400, `${box.item} (MRP ${box.mrp}) is not on this load`);
       const remaining = lines.reduce((s, l) => s + l.planned_qty - l.scanned_qty, 0);

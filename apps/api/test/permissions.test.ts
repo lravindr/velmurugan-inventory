@@ -63,7 +63,6 @@ describe('Super Admin only', () => {
     ['edit or deactivate items', (tok) => t.put(`/items/${fixture.itemId}`, tok, { name: 'Nope', active: false })],
     ['retire manufacturers', (tok) => t.put(`/manufacturers/${fixture.manufacturerId}`, tok, { active: false })],
     ['approve receipts', (tok) => t.post('/receipt-requests/1/approve', tok, {})],
-    ['reject receipts', (tok) => t.post('/receipt-requests/1/reject', tok, { reason: 'no' })],
     ['see near expiry', (tok) => t.get('/near-expiry', tok)],
     ['write off expired stock', (tok) => t.post(`/expired/${fixture.batchId}/write-off`, tok)],
     ['run the integrity check', (tok) => t.get('/integrity', tok)],

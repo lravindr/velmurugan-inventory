@@ -92,10 +92,10 @@ export function Receive() {
         <div className="notice no-print">
           {saved.deleted ? 'Nothing was received on that truck, so it was discarded.'
             : saved.done ? <>Truck done.{saved.last_part?.pending && ' The last lines were sent for approval.'} It is no longer open for more boxes.</>
-            : saved.pending ? <>Sent {num(saved.boxes)} box(es) for approval. Keep unloading: send more lines, or click <b>Truck done</b> when the truck is empty.
-                Labels print once a Super Admin approves.</>
-            : saved.receipt_no ? <>Put {num(saved.boxes)} box(es) into stock on <b>{saved.receipt_no}</b>.{' '}
-                <Link className="btn" to={`/receipts/${saved.id}/labels`}>Print labels</Link></> : null}
+            : saved.receipt_no ? <>{num(saved.boxes)} box(es) are in on <b>{saved.receipt_no}</b> — print their labels now.{' '}
+                <Link className="btn" to={`/receipts/${saved.id}/labels?part=${saved.request_id}`}>Print labels</Link>{' '}
+                {saved.pending && <>Reps can order them once the Super Admin approves the prices. </>}
+                Keep unloading, or click <b>Truck done</b> when the truck is empty.</> : null}
         </div>
       )}
       {!truckId && trucks.data && trucks.data.length > 0 && (
@@ -197,15 +197,15 @@ export function Receive() {
                 <tr key={p.id}><td>{i + 1}</td><td>{fmtDate(String(p.requested_at).slice(0, 10))}</td><td className="n">{p.lines}</td><td className="n">{num(p.boxes)}</td>
                   <td><span className={'tag ' + (p.status === 'APPROVED' ? 'ok' : p.status === 'PENDING' ? 'warn' : 'bad')}>{p.status.toLowerCase()}</span>
                     {p.reject_reason && <span className="muted"> · {p.reject_reason}</span>}
-                    {p.status === 'APPROVED' && truck.receipt_id && <> · <Link to={`/receipts/${truck.receipt_id}/labels?part=${p.id}`}>Labels</Link></>}</td></tr>
+                    {truck.receipt_id && <> · <Link to={`/receipts/${truck.receipt_id}/labels?part=${p.id}`}>Labels</Link></>}</td></tr>
               ))}</tbody>
             </table>
           </div>
         )}
         <p className="muted" style={{ marginBottom: 0 }}>
-          Unloading takes time? Send the boxes a customer is waiting for now with <b>Send for approval</b>, keep unloading and send more;
+          Each send puts the boxes in stock with their own labels — print them straight away. Keep unloading and send more;
           click <b>Truck done</b> when the truck is empty. All parts go on the truck's one receipt.
-          {!can('items.manage') && ' A Super Admin approves each part before its stock can be ordered. New items get their group from an Admin later.'}</p>
+          {!can('items.manage') && ' Reps can order the boxes once a Super Admin approves the prices. New items get their group from an Admin later.'}</p>
         <div className="toolbar" style={{ marginTop: 10 }}>
           {!isNewMfr && <button className="secondary" disabled={!manufacturerId} onClick={() => setLines((ls) => [...ls, blankLine()])}>+ Add line</button>}
           <button className="secondary" disabled={!manufacturerId} onClick={addNewItem}>+ New item</button>
@@ -246,27 +246,22 @@ export function Receive() {
 }
 
 /** Receipts waiting for a Super Admin (R11b). */
-function WaitingReceipts({ list, onChange }: { list: any[]; onChange: () => void }) {
-  const { me } = useAuth();
+function WaitingReceipts({ list }: { list: any[]; onChange: () => void }) {
   const can = useCan();
-  const { busy, error, run } = useAction();
-  const withdraw = async (id: number) => { if (await run(() => api(`/receipt-requests/${id}/withdraw`, { body: {} }))) onChange(); };
   return (
-    <Section title="Waiting for approval" flush>
-      <ErrorBox error={error} />
+    <Section title="Waiting for price approval (labelled, not yet orderable)" flush>
       <div className="table-wrap">
         <table className="grid">
-          <thead><tr><th>Entered</th><th>By</th><th>Manufacturer</th><th>Vehicle</th><th>New items</th><th className="n">Boxes</th><th /></tr></thead>
+          <thead><tr><th>Entered</th><th>By</th><th>Receipt</th><th>Manufacturer</th><th>Vehicle</th><th>Items</th><th className="n">Boxes</th><th /></tr></thead>
           <tbody>
             {list.map((r) => (
               <tr key={r.id}>
-                <td>{fmtDate(r.payload.receipt_date)}</td><td>{r.requested_by}</td><td>{r.manufacturer}</td><td>{r.payload.vehicle_no}</td>
-                <td>{r.payload.lines.filter((l: any) => l.new_item).map((l: any) => l.new_item.name).join(', ')}</td>
+                <td>{fmtDate(r.payload.receipt_date)}</td><td>{r.requested_by}</td><td>{r.receipt_no}</td><td>{r.manufacturer}</td><td>{r.payload.vehicle_no}</td>
+                <td>{[...new Set(r.payload.lines.map((l: any) => l.item?.name ?? l.new_item?.name))].join(', ')}</td>
                 <td className="n">{num(r.payload.lines.reduce((s: number, l: any) => s + l.qty, 0))}</td>
                 <td className="row">
+                  {r.receipt_id && <Link className="btn small secondary" to={`/receipts/${r.receipt_id}/labels?part=${r.id}`}>Labels</Link>}
                   {can('items.manage') && <Link className="btn small" to="/rate-approvals">Review</Link>}
-                  {r.requested_by_id === me.user.id &&
-                    <button className="small secondary" disabled={busy} onClick={() => withdraw(r.id)}>Withdraw</button>}
                 </td>
               </tr>
             ))}

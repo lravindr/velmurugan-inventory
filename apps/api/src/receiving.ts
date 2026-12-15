@@ -25,7 +25,7 @@ export interface ReceiptLine {
  * Must run inside the caller's transaction.
  */
 export async function createReceipt(c: pg.PoolClient, userId: number, h: ReceiptHeader, lines: ReceiptLine[],
-                                    into?: { id: number; receipt_no: string }) {
+                                    into?: { id: number; receipt_no: string }, approved = true) {
   if (lines.length === 0) throw new HttpError(400, 'Add at least one line');
   const today = await todayIst(c);
   if (h.receipt_date > today) throw new HttpError(400, 'Receipt date cannot be in the future');
@@ -74,9 +74,10 @@ export async function createReceipt(c: pg.PoolClient, userId: number, h: Receipt
       [batch.id, l.qty, h.is_opening ? 'OPENING' : 'RECEIPT', receipt.id, userId]);
     // One label code per box (R29a): numbering continues when boxes join the batch.
     const firstSeq = (await one(c, 'SELECT coalesce(max(seq), 0) + 1 AS n FROM box WHERE batch_id = $1', [batch.id])).n;
-    await c.query(`INSERT INTO box (batch_id, seq, code)
-                   SELECT $1, n, box_code($2, n) FROM generate_series($3::int, $3::int + $4::int - 1) n`,
-      [batch.id, batch.barcode, firstSeq, l.qty]);
+    // Not yet approved boxes are in the warehouse but can't be reserved or loaded (R11b).
+    await c.query(`INSERT INTO box (batch_id, seq, code, approved)
+                   SELECT $1, n, box_code($2, n), $5 FROM generate_series($3::int, $3::int + $4::int - 1) n`,
+      [batch.id, batch.barcode, firstSeq, l.qty, approved]);
     batches.push({ ...batch, qty: l.qty, joined: !!same, first_box: firstSeq, sku_id: sku.id, needs_rates: !sku.rated });
   }
   await audit(c, userId, h.is_opening ? 'OPENING_STOCK' : 'RECEIVE', 'receipt', receipt.id, { header: h, lines });
