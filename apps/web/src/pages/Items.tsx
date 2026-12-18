@@ -132,7 +132,7 @@ function ItemForm({ item, manufacturers, onClose, onSaved }: { item: any; manufa
         <label>Group</label>
         <input value={f.item_group} onChange={(e) => setF({ ...f, item_group: e.target.value })} placeholder="e.g. Double Egg" list="item-groups" />
         <datalist id="item-groups">{groups.data?.map((g: any) => <option key={g.name} value={g.name} />)}</datalist>
-        <label>Minimum stock</label><NumberInput className="" value={f.min_stock} onChange={(v) => setF({ ...f, min_stock: v })} placeholder="boxes, optional" />
+        <label>Minimum stock</label><NumberInput className="" value={f.min_stock} onChange={(v) => setF({ ...f, min_stock: v })} placeholder="units, optional" />
         <label>Active</label><input type="checkbox" checked={f.active} onChange={(e) => setF({ ...f, active: e.target.checked })} style={{ justifySelf: 'start' }} />
       </div>
     </Modal>

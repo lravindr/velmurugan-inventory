@@ -55,7 +55,7 @@ describe('recording a return (Receiving Agent)', () => {
     assert.equal((await record(v.id, [{ invoice_line_id: line.id, qty: 3 }])).status, 200);
     const r = await record(v.id, [{ invoice_line_id: line.id, qty: 3 }]);
     assert.equal(r.status, 400);
-    assert.match(r.body.error, /only 2 box\(es\) can still be returned/);
+    assert.match(r.body.error, /only 2 unit\(s\) can still be returned/);
     assert.equal((await record(v.id, [{ invoice_line_id: 999999, qty: 1 }])).status, 400);
   });
 
@@ -145,7 +145,7 @@ describe('receiving a return (Warehouse)', () => {
       [{ return_line_id: rl, barcode: '999999999', condition: 'GOOD', qty: 1 }, /Unknown barcode/],
       [{ return_line_id: rl, barcode: other.barcode, condition: 'GOOD', qty: 1 }, /different item or MRP/],
       [{ return_line_id: rl, condition: 'GOOD', qty: 1 }, /without a barcode can't go back to stock/],
-      [{ return_line_id: rl, barcode: f.barcode, condition: 'GOOD', qty: 3 }, /only 2 box\(es\) were recorded/],
+      [{ return_line_id: rl, barcode: f.barcode, condition: 'GOOD', qty: 3 }, /only 2 unit\(s\) were recorded/],
     ];
     for (const [entry, msg] of cases) {
       const r = await receive(id, [entry]);

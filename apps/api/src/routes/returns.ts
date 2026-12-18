@@ -50,7 +50,7 @@ export async function returnRoutes(app: FastifyInstance) {
         const l = lines.get(x.invoice_line_id);
         if (!l) throw new HttpError(400, 'That item is not on this invoice');
         const left = l.qty - l.returned_qty;
-        if (x.qty > left) throw new HttpError(400, `${l.item_name} (MRP ${l.mrp}): only ${left} box(es) can still be returned`);
+        if (x.qty > left) throw new HttpError(400, `${l.item_name} (MRP ${l.mrp}): only ${left} unit(s) can still be returned`);
         await c.query('INSERT INTO return_line (credit_note_id, invoice_line_id, sku_id, qty, rate) VALUES ($1, $2, $3, $4, $5)',
           [cn.id, l.id, l.sku_id, x.qty, l.rate]);
       }
@@ -119,7 +119,7 @@ export async function returnRoutes(app: FastifyInstance) {
         barcode: z.string().trim().optional(),
         condition: z.enum(['GOOD', 'DAMAGED']),
         qty: z.number().int().positive(),
-      })).min(1, 'Scan at least one box'),
+      })).min(1, 'Scan at least one unit'),
     }).parse(req.body);
     return tx(async (c) => {
       const cn = await lockRecorded(c, id, ownReturns(req));
@@ -130,26 +130,26 @@ export async function returnRoutes(app: FastifyInstance) {
         const l = lines.get(e.return_line_id);
         if (!l) throw new HttpError(400, 'That item is not on this return');
         l.got += e.qty;
-        if (l.got > l.qty) throw new HttpError(400, `${l.item_name} (MRP ${l.mrp}): only ${l.qty} box(es) were recorded as coming back`);
+        if (l.got > l.qty) throw new HttpError(400, `${l.item_name} (MRP ${l.mrp}): only ${l.qty} unit(s) were recorded as coming back`);
         let batch: any = null;
         let boxId: number | null = null;
         if (e.barcode) {
           // A returned box is scanned by its own label code (R29a): one entry, one box.
-          if (e.qty !== 1) throw new HttpError(400, 'Scan each returned box on its own');
+          if (e.qty !== 1) throw new HttpError(400, 'Scan each returned unit on its own');
           const box = await one(c, `SELECT x.id, x.code, x.status, b.id AS batch_id, b.sku_id, b.barcode, batch_is_expired(b.expiry_month) AS expired,
                                            (SELECT ll.order_line_id FROM load_scan sc JOIN load_line ll ON ll.id = sc.load_line_id
                                              WHERE sc.box_id = x.id ORDER BY sc.id DESC LIMIT 1) AS order_line_id
                                       FROM box x JOIN batch b ON b.id = x.batch_id WHERE x.code = $1 FOR UPDATE OF x`, [e.barcode]);
           if (!box) {
             const batchOnly = await one(c, 'SELECT id FROM batch WHERE barcode = $1', [e.barcode]);
-            throw new HttpError(400, batchOnly ? `${e.barcode} is a batch number: scan the box's own label (like ${e.barcode}-01)`
+            throw new HttpError(400, batchOnly ? `${e.barcode} is a batch number: scan the unit's own label (like ${e.barcode}-01)`
               : `Unknown barcode ${e.barcode} — receive it as "no barcode" instead`);
           }
-          if (box.sku_id !== l.sku_id) throw new HttpError(400, `Box ${box.code} is a different item or MRP from ${l.item_name} (MRP ${l.mrp})`);
-          if (box.status !== 'OUT') throw new HttpError(409, `Box ${box.code} was never delivered or is already back — it can't be returned`);
+          if (box.sku_id !== l.sku_id) throw new HttpError(400, `${box.code} is a different item or MRP from ${l.item_name} (MRP ${l.mrp})`);
+          if (box.status !== 'OUT') throw new HttpError(409, `${box.code} was never delivered or is already back — it can't be returned`);
           const invLine = await one(c, 'SELECT order_line_id FROM invoice_line WHERE id = $1', [l.invoice_line_id]);
           if (box.order_line_id && box.order_line_id !== invLine.order_line_id) {
-            throw new HttpError(400, `Box ${box.code} went out on a different invoice`);
+            throw new HttpError(400, `${box.code} went out on a different invoice`);
           }
           batch = { id: box.batch_id, sku_id: box.sku_id, barcode: box.code, expired: box.expired };
           boxId = box.id;
@@ -157,7 +157,7 @@ export async function returnRoutes(app: FastifyInstance) {
         // An expired batch can't go back to sellable stock (design 5.6): those boxes are written off.
         let condition = e.condition;
         if (condition === 'GOOD' && batch?.expired) { condition = 'DAMAGED'; expiredWrittenOff.push(batch.barcode); }
-        if (condition === 'GOOD' && !batch) throw new HttpError(400, 'Boxes without a barcode can\'t go back to stock; mark them Damaged/Expired');
+        if (condition === 'GOOD' && !batch) throw new HttpError(400, 'Units without a barcode can\'t go back to stock; mark them Damaged/Expired');
         await c.query('INSERT INTO return_receipt (return_line_id, batch_id, condition, qty, box_id) VALUES ($1, $2, $3, $4, $5)',
           [l.id, batch?.id ?? null, condition, e.qty, boxId]);
         if (boxId) await c.query('UPDATE box SET status = $2 WHERE id = $1', [boxId, condition === 'GOOD' ? 'IN_STOCK' : 'WRITTEN_OFF']);

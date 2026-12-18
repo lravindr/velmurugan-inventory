@@ -191,7 +191,7 @@ describe('automatic reduction when stock drops (R14, R31)', () => {
     assert.equal(n.lines[0].open_qty, 1);
     assert.equal(n.lines[0].auto_reduced, 3);
     const notes = (await t.get('/notifications', rep2.token)).body;
-    assert.match(notes[0].message, /reduced by 3 box/);
+    assert.match(notes[0].message, /reduced by 3 unit/);
     assert.equal(notes[0].read_at, null);
     assert.ok((await t.get('/notifications', salesAdmin.token)).body.some((x: any) => x.order_id === newer.orderId));
     assert.ok(!(await t.get('/notifications', rep.token)).body.some((x: any) => x.order_id === newer.orderId), 'other rep not told');

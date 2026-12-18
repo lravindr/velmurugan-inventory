@@ -42,7 +42,7 @@ export function Stock() {
           <input placeholder="Search item" value={q} onChange={(e) => setQ(e.target.value)} />
           {!repView && <label className="row"><input type="checkbox" checked={inStock} onChange={(e) => setInStock(e.target.checked)} /> Only with stock</label>}
           <span className="grow" />
-          <span className="muted">{repView ? 'Items you can order now: boxes free to reserve.' : 'Available = Physical − Reserved. Physical leaves out expired boxes and boxes waiting for price approval.'}</span>
+          <span className="muted">{repView ? 'Items you can order now: units free to reserve.' : 'Available = Physical − Reserved. Physical leaves out expired units and units waiting for price approval.'}</span>
         </div>
         <Loading loading={loading && !stock} error={error} />
         {stock && (stock.length === 0 ? <Empty /> : (
@@ -94,7 +94,7 @@ function SkuBatches({ skuId, onClose, onLedger }: { skuId: number; onClose: () =
               <thead><tr>
                 <th>Barcode</th><th>Expiry</th><th>Receipt</th><th>Date</th><th>Vehicle</th>
                 <th className="n">Received</th><th className="n">Sellable</th>
-                {can('cost.view') && <th className="n">Cost/box</th>}<th />
+                {can('cost.view') && <th className="n">Cost/unit</th>}<th />
               </tr></thead>
               <tbody>
                 {data.batches.map((b: any) => (
@@ -127,10 +127,10 @@ function EditCost({ batch, onClose, onSaved }: { batch: any; onClose: () => void
     if (ok) onSaved();
   };
   return (
-    <Modal title={`Cost per box · batch ${batch.barcode}`} onClose={onClose}
+    <Modal title={`Cost per unit · batch ${batch.barcode}`} onClose={onClose}
       actions={<><button className="secondary" onClick={onClose}>Cancel</button><button disabled={busy || cost === ''} onClick={save}>Save</button></>}>
       <ErrorBox error={error} />
-      <div className="form"><label>Cost per box (₹)</label>
+      <div className="form"><label>Cost per unit (₹)</label>
         <NumberInput className="" decimals={2} value={String(cost)} onChange={setCost} autoFocus /></div>
     </Modal>
   );

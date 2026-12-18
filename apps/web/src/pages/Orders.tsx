@@ -55,7 +55,7 @@ export function Orders() {
           <div className="table-wrap">
             <table className="grid">
               <thead><tr><th>Order</th><th>Date</th><th>Store</th><th>Area</th><th>District</th><th>Rep</th>
-                <th className="n">Boxes</th><th className="n">Open</th><th className="n">Value ₹</th><th>Status</th></tr></thead>
+                <th className="n">Qty</th><th className="n">Open</th><th className="n">Value ₹</th><th>Status</th></tr></thead>
               <tbody>
                 {data.map((o: any) => (
                   <tr key={o.id} className={'click' + (o.stale ? ' pending' : '')} onClick={() => setOpenId(o.id)}>
@@ -219,7 +219,7 @@ function OrderEditor({ order, onClose, onSaved }: { order: any; onClose: () => v
   return (
     <Modal wide title={isNew ? 'New order' : `Change ${order.order_no ?? 'draft'} · ${order.store}`} onClose={onClose}
       actions={<>
-        <span className="muted" style={{ marginRight: 'auto' }}>{num(chosen.length)} items · {num(chosen.reduce((s, l) => s + l.qty, 0))} boxes · ₹{money(total)}</span>
+        <span className="muted" style={{ marginRight: 'auto' }}>{num(chosen.length)} items · {num(chosen.reduce((s, l) => s + l.qty, 0))} units · ₹{money(total)}</span>
         <button className="secondary" onClick={onClose}>Close</button>
         {submitted
           ? <button disabled={save.busy} onClick={() => submit(false)}>Save changes</button>
@@ -289,9 +289,9 @@ function OrderEditor({ order, onClose, onSaved }: { order: any; onClose: () => v
                     <div className="line" style={{ marginTop: 6 }}>
                       <span>MRP {num(x.mrp)} · <b>₹{money(x.rate)}</b><div className="s">{num(x.available_qty)} available</div></span>
                       <span className="stepper">
-                        <button type="button" className="secondary" disabled={n === 0} onClick={() => setBoxes(x.sku_id, n - 1)} aria-label="One box less">−</button>
+                        <button type="button" className="secondary" disabled={n === 0} onClick={() => setBoxes(x.sku_id, n - 1)} aria-label="One less">−</button>
                         <NumberInput className="" value={qty[x.sku_id] ?? ''} onChange={(v) => setQty({ ...qty, [x.sku_id]: v })} placeholder="0" />
-                        <button type="button" onClick={() => setBoxes(x.sku_id, n + 1)} aria-label="One box more">+</button>
+                        <button type="button" onClick={() => setBoxes(x.sku_id, n + 1)} aria-label="One more">+</button>
                       </span>
                     </div>
                   </div>
@@ -302,7 +302,7 @@ function OrderEditor({ order, onClose, onSaved }: { order: any; onClose: () => v
           ) : (
           <div className="table-wrap" style={{ maxHeight: '55vh' }}>
             <table className="grid">
-              <thead><tr><th>Company</th><th>Item</th><th>Pack</th><th className="n">MRP</th><th className="n">Rate</th><th className="n">Available</th><th className="n">Boxes</th></tr></thead>
+              <thead><tr><th>Company</th><th>Item</th><th>Pack</th><th className="n">MRP</th><th className="n">Rate</th><th className="n">Available</th><th className="n">Qty</th></tr></thead>
               <tbody>
                 {items.slice(0, 400).map((x) => (
                   <tr key={x.sku_id} className={Number(qty[x.sku_id]) > 0 ? 'ok' : ''}>

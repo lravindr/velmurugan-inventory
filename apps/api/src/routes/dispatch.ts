@@ -237,8 +237,8 @@ export async function dispatchRoutes(app: FastifyInstance) {
                coalesce((SELECT sum(qty) FROM load_scan WHERE load_line_id = ll.id), 0)::int AS scanned
           FROM load_line ll JOIN order_line l ON l.id = ll.order_line_id WHERE ll.id = $1 AND ll.load_id = $2`, [lineId, id]);
       if (!ll) throw notFound('Load line');
-      if (planned_qty < ll.scanned) throw new HttpError(400, `${ll.scanned} box(es) are already scanned; remove scans first`);
-      if (planned_qty > ll.max_qty) throw new HttpError(400, `Only ${ll.max_qty} box(es) of this order line are not on another truck`);
+      if (planned_qty < ll.scanned) throw new HttpError(400, `${ll.scanned} unit(s) are already scanned; remove scans first`);
+      if (planned_qty > ll.max_qty) throw new HttpError(400, `Only ${ll.max_qty} unit(s) of this order line are not on another truck`);
       if (planned_qty === 0) await c.query('DELETE FROM load_line WHERE id = $1', [lineId]);
       else await c.query('UPDATE load_line SET planned_qty = $2 WHERE id = $1', [lineId, planned_qty]);
       await audit(c, req.user.id, 'REPLAN', 'load', id, { line: lineId, from: ll.planned_qty, to: planned_qty });
@@ -257,7 +257,7 @@ export async function dispatchRoutes(app: FastifyInstance) {
       const scanned = await one(c, `
         SELECT count(*)::int AS n FROM load_scan sc JOIN load_line ll ON ll.id = sc.load_line_id
           JOIN order_line l ON l.id = ll.order_line_id WHERE ll.load_id = $1 AND l.order_id = $2`, [id, orderId]);
-      if (scanned.n > 0) throw new HttpError(400, 'Some boxes of this order are already scanned; remove those scans first');
+      if (scanned.n > 0) throw new HttpError(400, 'Some units of this order are already scanned; remove those scans first');
       const r = await c.query(`DELETE FROM load_line ll USING order_line l WHERE ll.order_line_id = l.id AND ll.load_id = $1 AND l.order_id = $2`, [id, orderId]);
       if (r.rowCount === 0) throw notFound('Order on this load');
       await audit(c, req.user.id, 'UNPLAN', 'load', id, { order_id: orderId });
@@ -285,12 +285,12 @@ export async function dispatchRoutes(app: FastifyInstance) {
       if (!box) {
         const batchOnly = await one(c, 'SELECT id FROM batch WHERE barcode = $1', [b.barcode]);
         throw new HttpError(batchOnly ? 400 : 404, batchOnly
-          ? `${b.barcode} is a batch number: scan the box's own label (like ${b.barcode}-01)` : `Unknown barcode ${b.barcode}`);
+          ? `${b.barcode} is a batch number: scan the unit's own label (like ${b.barcode}-01)` : `Unknown barcode ${b.barcode}`);
       }
-      if (box.status === 'ON_TRUCK') throw new HttpError(409, `Box ${box.code} is already scanned onto a truck`);
-      if (box.status !== 'IN_STOCK') throw new HttpError(409, `Box ${box.code} is not in the warehouse (${box.status === 'OUT' ? 'already delivered' : 'written off'})`);
-      if (box.expired) throw new HttpError(400, `Box ${box.code} has expired — do not load it`);
-      if (!box.approved) throw new HttpError(409, `Box ${box.code} is waiting for the Super Admin's approval — it can't go out yet`);
+      if (box.status === 'ON_TRUCK') throw new HttpError(409, `${box.code} is already scanned onto a truck`);
+      if (box.status !== 'IN_STOCK') throw new HttpError(409, `${box.code} is not in the warehouse (${box.status === 'OUT' ? 'already delivered' : 'written off'})`);
+      if (box.expired) throw new HttpError(400, `${box.code} has expired — do not load it`);
+      if (!box.approved) throw new HttpError(409, `${box.code} is waiting for the Super Admin's approval — it can't go out yet`);
       const lines = (await loadLines(c, id)).filter((l) => l.sku_id === box.sku_id);
       if (lines.length === 0) throw new HttpError(400, `${box.item} (MRP ${box.mrp}) is not on this load`);
       const remaining = lines.reduce((s, l) => s + l.planned_qty - l.scanned_qty, 0);

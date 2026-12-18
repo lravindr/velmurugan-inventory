@@ -34,7 +34,7 @@ export function Returns() {
       </div>
       {can('returns.record') && <div className="toolbar" style={{ marginTop: 0 }}>
         <button onClick={() => setFinding(true)}>+ Record a return</button>
-        <span className="muted">Find the store's invoice, enter the boxes coming back, then scan them in: good boxes go back to stock,
+        <span className="muted">Find the store's invoice, enter the units coming back, then scan them in: good units go back to stock,
           damaged ones are written off, and the Credit Note is created.</span>
       </div>}
       <ErrorBox error={action.error} />
@@ -43,7 +43,7 @@ export function Returns() {
         <div className="table-wrap">
           <table className="grid">
             <thead><tr><th>Status</th><th>Credit note</th><th>Date</th><th>Invoice</th><th>Store</th><th>Area</th>
-              <th className="n">Boxes</th><th className="n">Credit ₹</th><th>Recorded</th><th /></tr></thead>
+              <th className="n">Qty</th><th className="n">Credit ₹</th><th>Recorded</th><th /></tr></thead>
             <tbody>
               {data.map((c: any) => (
                 <tr key={c.id} className={c.status === 'RECORDED' ? 'pending' : ''}>
@@ -83,7 +83,7 @@ function FindInvoice({ onClose }: { onClose: () => void }) {
       {list.data && list.data.length > 0 && (
         <div className="table-wrap" style={{ marginTop: 10, maxHeight: 360 }}>
           <table className="grid">
-            <thead><tr><th>Invoice</th><th>Date</th><th>Store</th><th>Area</th><th className="n">Boxes</th></tr></thead>
+            <thead><tr><th>Invoice</th><th>Date</th><th>Store</th><th>Area</th><th className="n">Qty</th></tr></thead>
             <tbody>
               {list.data.slice(0, 100).map((v: any) => (
                 <tr key={v.id} className="click" onClick={() => setPicked(v.id)}>
@@ -116,12 +116,12 @@ export function RecordReturn({ invoice, onClose }: { invoice: any; onClose: () =
   return (
     <Modal wide title={`Record return · ${invoice.invoice_no} · ${invoice.store_name}`} onClose={onClose}
       actions={<>
-        <span className="muted" style={{ marginRight: 'auto' }}>{num(lines.reduce((s, l) => s + l.qty, 0))} boxes · up to ₹{money(credit)} credit</span>
+        <span className="muted" style={{ marginRight: 'auto' }}>{num(lines.reduce((s, l) => s + l.qty, 0))} units · up to ₹{money(credit)} credit</span>
         <button className="secondary" onClick={onClose}>Cancel</button>
-        <button disabled={busy || lines.length === 0} onClick={save}>Record and scan boxes in</button>
+        <button disabled={busy || lines.length === 0} onClick={save}>Record and scan them in</button>
       </>}>
       <ErrorBox error={error} />
-      <p className="muted" style={{ marginTop: 0 }}>Credited at the invoice rate. Stock moves and the credit note is numbered when the warehouse receives the boxes.</p>
+      <p className="muted" style={{ marginTop: 0 }}>Credited at the invoice rate. Stock moves and the credit note is numbered when the warehouse receives the units.</p>
       <div className="table-wrap">
         <table className="grid">
           <thead><tr><th>Company</th><th>Item</th><th className="n">MRP</th><th className="n">Rate</th><th className="n">Invoiced</th>
@@ -181,16 +181,16 @@ export function ReceiveReturn() {
     const n = 1;   // each returned box is scanned on its own (R29a)
     try {
       const b = await api(`/batches/lookup${qs({ barcode })}`);
-      if (!b.box) throw new Error(`that's a batch number: scan the box's own label (like ${barcode}-01)`);
-      if (entries.some((x) => x.barcode === barcode)) throw new Error('this box is already scanned');
+      if (!b.box) throw new Error(`that's a batch number: scan the unit's own label (like ${barcode}-01)`);
+      if (entries.some((x) => x.barcode === barcode)) throw new Error('this label is already scanned');
       const line = cn.lines.find((l: any) => l.sku_id === b.sku_id && l.qty - got(l.id) >= n);
       if (!line) {
         const any = cn.lines.find((l: any) => l.sku_id === b.sku_id);
-        throw new Error(any ? `Already have all ${any.qty} box(es) of ${any.item_name} recorded for this return` : `${b.item} (MRP ${num(b.mrp)}) is not on this return`);
+        throw new Error(any ? `Already have all ${any.qty} unit(s) of ${any.item_name} recorded for this return` : `${b.item} (MRP ${num(b.mrp)}) is not on this return`);
       }
       const goodOk = condition === 'GOOD' && !b.expired;
       add({ return_line_id: line.id, barcode, condition: goodOk ? 'GOOD' : 'DAMAGED', qty: n });
-      setLast({ ok: true, text: `✓ Box ${barcode} · ${line.item_name} (MRP ${num(line.mrp)}) · ${goodOk ? 'good, back to stock' : b.expired ? 'batch expired → written off' : 'damaged/expired → written off'}` });
+      setLast({ ok: true, text: `✓ ${barcode} · ${line.item_name} (MRP ${num(line.mrp)}) · ${goodOk ? 'good, back to stock' : b.expired ? 'batch expired → written off' : 'damaged/expired → written off'}` });
     } catch (err: any) {
       setLast({ ok: false, text: `✗ ${barcode}: ${err.message}` });
     } finally {
@@ -208,7 +208,7 @@ export function ReceiveReturn() {
       <Section title={`Receive return · ${cn.invoice_no} · ${cn.store_name}`} actions={<Link className="btn small secondary" to="/returns">Back</Link>}>
         {cn.note && <p style={{ marginTop: 0 }}>Note: {cn.note}</p>}
         <form onSubmit={scan} className="toolbar">
-          <input ref={input} value={code} onChange={(e) => setCode(e.target.value)} placeholder="Scan a box label…" autoFocus style={{ fontSize: 20, width: 300 }} />
+          <input ref={input} value={code} onChange={(e) => setCode(e.target.value)} placeholder="Scan a label…" autoFocus style={{ fontSize: 20, width: 300 }} />
           <label className="row" title="For boxes whose label is missing (+ No barcode)">Boxes without a label <NumberInput value={boxes} onChange={setBoxes} style={{ width: 60 }} /></label>
           <label className="row"><input type="radio" checked={condition === 'GOOD'} onChange={() => setCondition('GOOD')} /> Good</label>
           <label className="row"><input type="radio" checked={condition === 'DAMAGED'} onChange={() => setCondition('DAMAGED')} /> Damaged / expired (write off)</label>
@@ -243,7 +243,7 @@ export function ReceiveReturn() {
         <ErrorBox error={confirm.error} />
         <div className="toolbar" style={{ marginTop: 10 }}>
           <span className="grow" />
-          <span className="muted">{num(total)} of {num(cn.lines.reduce((s: number, l: any) => s + l.qty, 0))} boxes. Good boxes go back to stock; damaged ones are written off now. All arrived boxes are credited; boxes that didn't arrive are not.</span>
+          <span className="muted">{num(total)} of {num(cn.lines.reduce((s: number, l: any) => s + l.qty, 0))} units. Good units go back to stock; damaged ones are written off now. All arrived units are credited; units that didn't arrive are not.</span>
           <button disabled={confirm.busy || total === 0} onClick={receive}>Confirm receipt & create credit note</button>
         </div>
       </Section>

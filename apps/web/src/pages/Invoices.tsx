@@ -24,7 +24,7 @@ export function Invoices() {
         <div className="table-wrap">
           <table className="grid">
             <thead><tr><th>Invoice</th><th>Date</th><th>Store</th><th>Area</th><th>District</th><th>Load</th><th>Vehicle</th>
-              <th className="n">Boxes</th><th className="n">Amount ₹</th></tr></thead>
+              <th className="n">Qty</th><th className="n">Amount ₹</th></tr></thead>
             <tbody>
               {data.map((v: any) => (
                 <tr key={v.id} className="click" onClick={() => nav(`/invoices/${v.id}`)}>

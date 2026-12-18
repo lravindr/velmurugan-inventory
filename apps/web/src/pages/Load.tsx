@@ -49,12 +49,12 @@ export function Load() {
       <Section title={`${load.load_no} · ${load.district}`} actions={<>
         <Link className="btn" to={`/loads/${id}/sheet`}>Delivery note</Link>
         {open && can('dispatch.plan') && <button onClick={() => setPlanning(true)}>+ Add stores</button>}
-        {open && can('dispatch.plan') && <button disabled={!done} title={done ? '' : 'Scan every planned box first'} onClick={() => setClosing(true)}>Close & invoice</button>}
+        {open && can('dispatch.plan') && <button disabled={!done} title={done ? '' : 'Scan everything planned first'} onClick={() => setClosing(true)}>Close & invoice</button>}
       </>}>
         <div className="row" style={{ gap: 20 }}>
           <span>Vehicle <b>{load.vehicle_no}</b></span><span>Driver <b>{load.driver_name}</b></span>
           <span>Date <b>{fmtDate(load.load_date)}</b></span>
-          <span>Scanned <b>{num(scanned)} / {num(planned)}</b> boxes</span>
+          <span>Scanned <b>{num(scanned)} / {num(planned)}</b> units</span>
           <span className={'tag ' + (open ? 'warn' : load.status === 'CLOSED' ? 'ok' : 'grey')}>{load.status.toLowerCase()}</span>
           <span className="grow" />
           {open && can('dispatch.plan') && <CancelLoad onConfirm={cancelLoad} busy={action.busy} />}
@@ -94,7 +94,7 @@ export function Load() {
         <Section title="Recent scans" flush>
           <div className="table-wrap" style={{ maxHeight: 300 }}>
             <table className="grid">
-              <thead><tr><th>When</th><th>Barcode</th><th>Item</th><th className="n">MRP</th><th>Store</th><th className="n">Boxes</th><th>By</th>{open && <th />}</tr></thead>
+              <thead><tr><th>When</th><th>Barcode</th><th>Item</th><th className="n">MRP</th><th>Store</th><th className="n">Qty</th><th>By</th>{open && <th />}</tr></thead>
               <tbody>
                 {load.scans.map((sc: any) => (
                   <tr key={sc.id}>
@@ -133,8 +133,8 @@ function Scanner({ loadId, onScanned }: { loadId: number; onScanned: () => void 
       // One scan is one box (R29a): the box's own label code, e.g. 1000123-07.
       const r = await api(`/loads/${loadId}/scan`, { body: { barcode } });
       beep(true);
-      setLast({ ok: true, text: `✓ Box ${r.box} · ${r.item} (MRP ${num(r.mrp)}) → ${r.given.map((g: any) => g.store).join(', ')} · ${num(r.scanned)}/${num(r.planned)} of this item`
-        + (r.swapped_for ? ` · swapped for ${r.swapped_for} (older box on the delivery note)` : '') });
+      setLast({ ok: true, text: `✓ ${r.box} · ${r.item} (MRP ${num(r.mrp)}) → ${r.given.map((g: any) => g.store).join(', ')} · ${num(r.scanned)}/${num(r.planned)} of this item`
+        + (r.swapped_for ? ` · swapped for ${r.swapped_for} (older stock on the delivery note)` : '') });
       onScanned();
     } catch (err: any) {
       beep(false);
@@ -146,9 +146,9 @@ function Scanner({ loadId, onScanned }: { loadId: number; onScanned: () => void 
   };
 
   return (
-    <Section title="Scan boxes onto the truck">
+    <Section title="Scan onto the truck">
       <form onSubmit={submit} className="toolbar" style={{ marginBottom: 6 }}>
-        <input ref={input} value={code} onChange={(e) => setCode(e.target.value)} placeholder="Scan a box label…" autoFocus
+        <input ref={input} value={code} onChange={(e) => setCode(e.target.value)} placeholder="Scan a label…" autoFocus
           style={{ fontSize: 20, width: 320 }} />
         <button type="submit" disabled={!code.trim()}>Add</button>
       </form>
@@ -205,7 +205,7 @@ function AddOrders({ loadId, onClose, onAdded }: { loadId: number; onClose: () =
       {data && (stores.length === 0 ? <Empty>No orders waiting in this district</Empty> : (
         <div className="table-wrap">
           <table className="grid">
-            <thead><tr><th /><th>Area</th><th>Store</th><th>Orders</th><th>Rep</th><th className="n">Boxes</th><th className="n">Value ₹</th></tr></thead>
+            <thead><tr><th /><th>Area</th><th>Store</th><th>Orders</th><th>Rep</th><th className="n">Qty</th><th className="n">Value ₹</th></tr></thead>
             <tbody>
               {stores.map((s) => (
                 <tr key={s.store_id} className={'click' + (picked.has(s.store_id) ? ' ok' : '')} onClick={() => toggle(s.store_id)}>
@@ -235,8 +235,8 @@ function ReduceLine({ loadId, line, onClose, onSaved }: { loadId: number; line: 
     <Modal title={`${line.item} · ${line.store}`} onClose={onClose}
       actions={<><button className="secondary" onClick={onClose}>Cancel</button><button disabled={busy || qty === ''} onClick={save}>Save</button></>}>
       <ErrorBox error={error} />
-      <p style={{ marginTop: 0 }}>Planned {num(line.planned_qty)}, scanned {num(line.scanned_qty)}. Boxes taken off this truck stay reserved for the next one. Set 0 to take the item off.</p>
-      <div className="form"><label>Boxes on this truck</label><NumberInput className="" value={qty} onChange={setQty} autoFocus /></div>
+      <p style={{ marginTop: 0 }}>Planned {num(line.planned_qty)}, scanned {num(line.scanned_qty)}. Units taken off this truck stay reserved for the next one. Set 0 to take the item off.</p>
+      <div className="form"><label>Qty on this truck</label><NumberInput className="" value={qty} onChange={setQty} autoFocus /></div>
     </Modal>
   );
 }
@@ -261,9 +261,9 @@ function CloseLoad({ load, stores, onClose, onClosed }: { load: any; stores: any
         </div>
       ) : (
         <>
-          <p style={{ marginTop: 0 }}>Closing takes the scanned boxes out of stock, releases the reservations and creates invoices that can't be edited afterwards.</p>
+          <p style={{ marginTop: 0 }}>Closing takes the scanned units out of stock, releases the reservations and creates invoices that can't be edited afterwards.</p>
           <table className="grid">
-            <thead><tr><th>Store</th><th className="n">Orders</th><th className="n">Boxes</th><th className="n">Amount ₹</th><th>Invoice</th></tr></thead>
+            <thead><tr><th>Store</th><th className="n">Orders</th><th className="n">Qty</th><th className="n">Amount ₹</th><th>Invoice</th></tr></thead>
             <tbody>
               {stores.map((lines) => {
                 const s = lines[0];

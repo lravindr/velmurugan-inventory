@@ -245,7 +245,7 @@ export async function receiptRoutes(app: FastifyInstance) {
     }
     return tx(async (c) => {
       const r = await pendingReceiptRequest(c, id);
-      if (!r.posted) throw new HttpError(409, 'This receipt was entered before boxes were labelled at unloading; enter it again');
+      if (!r.posted) throw new HttpError(409, 'This receipt was entered before units were labelled at unloading; enter it again');
       for (const [n, p] of (r.posted as any[]).entries()) {
         const { sku_id } = await one(c, 'SELECT sku_id FROM batch WHERE id = $1', [p.batch_id]);
         const rates = b.lines.find((f) => f.index === n)?.rates;

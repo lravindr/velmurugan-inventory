@@ -65,7 +65,7 @@ export function DeliveryNote() {
           <div>Vehicle {load.vehicle_no} · Driver {load.driver_name}</div></>} />
         <h3 style={{ margin: '8px 0 4px' }}>Barcodes to load</h3>
         <table className="print-table">
-          <thead><tr><th>Item</th><th>Pack</th><th className="n">MRP</th><th className="n">Boxes</th><th>Barcodes (boxes · expiry)</th></tr></thead>
+          <thead><tr><th>Item</th><th>Pack</th><th className="n">MRP</th><th className="n">Qty</th><th>Barcodes (qty · expiry)</th></tr></thead>
           <tbody>
             {items.map((x: any) => (
               <tr key={x.sku_id}>
@@ -81,12 +81,12 @@ export function DeliveryNote() {
               </tr>
             ))}
           </tbody>
-          <tfoot><tr><td colSpan={3} className="n"><b>Total boxes</b></td><td className="n"><b>{num(items.reduce((t: number, x: any) => t + x.planned, 0))}</b></td>
-            <td>{swaps > 0 && `${num(swaps)} swap(s) for a box of the same item + MRP`}</td></tr></tfoot>
+          <tfoot><tr><td colSpan={3} className="n"><b>Total qty</b></td><td className="n"><b>{num(items.reduce((t: number, x: any) => t + x.planned, 0))}</b></td>
+            <td>{swaps > 0 && `${num(swaps)} swap(s) for a unit of the same item + MRP`}</td></tr></tfoot>
         </table>
         <h3 style={{ margin: '14px 0 4px' }}>By store</h3>
         <table className="print-table">
-          <thead><tr><th>#</th><th>Store / Item</th><th>Pack</th><th className="n">MRP</th><th className="n">Boxes</th><th className="n">Loaded</th></tr></thead>
+          <thead><tr><th>#</th><th>Store / Item</th><th>Pack</th><th className="n">MRP</th><th className="n">Qty</th><th className="n">Loaded</th></tr></thead>
           <tbody>
             {[...stores.values()].map((ls, i) => [
               <tr key={`s${i}`} className="store-row"><td>{i + 1}</td><td colSpan={5}><b>{ls[0].store}</b> · {ls[0].area} · {[...new Set(ls.map((l) => l.order_no))].join(', ')}</td></tr>,

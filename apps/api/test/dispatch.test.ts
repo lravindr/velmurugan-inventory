@@ -76,7 +76,7 @@ describe('planning', () => {
     const lineB = (await detail(b)).lines[0];
     const over = await t.put(`/loads/${b}/lines/${lineB.id}`, admin.token, { planned_qty: 3 });
     assert.equal(over.status, 400, '3 on truck A + 3 on truck B would exceed the 5 ordered');
-    assert.match(over.body.error, /Only 2 box/);
+    assert.match(over.body.error, /Only 2 unit/);
   });
 
   it('two planners adding the same order to two trucks at once never double-plan it', async () => {

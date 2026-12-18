@@ -66,7 +66,7 @@ export function Receive() {
     const filled = lines.filter((l) => l.item_id || l.new_item?.name.trim() || l.qty || l.mrp);
     const bad = filled.findIndex((l) => !(l.new_item ? l.new_item.name.trim() : l.item_id)
       || !l.mrp || !l.expiry || !(Number(l.qty) > 0) || l.cost_per_box === '');
-    if (bad >= 0) return setError(new Error(`Line ${lines.indexOf(filled[bad]) + 1}: choose item (or name the new item), MRP, expiry, boxes and cost per box`));
+    if (bad >= 0) return setError(new Error(`Line ${lines.indexOf(filled[bad]) + 1}: choose item (or name the new item), MRP, expiry, quantity and cost per unit`));
     if (!done && filled.length === 0) return setError(new Error('Add the lines to send'));
     const body = { lines: filled.map((l) => ({ ...(l.new_item ? { new_item: l.new_item } : { item_id: Number(l.item_id) }), mrp: Number(l.mrp),
       expiry: l.expiry, qty: Number(l.qty), cost_per_box: Number(l.cost_per_box) })) };
@@ -91,7 +91,7 @@ export function Receive() {
       {saved && (
         <div className="notice no-print">
           {saved.deleted ? 'Nothing was received on that truck, so it was discarded.'
-            : saved.done ? <>Truck done.{saved.last_part?.pending && ' The last lines were sent for approval.'} It is no longer open for more boxes.</>
+            : saved.done ? <>Truck done.{saved.last_part?.pending && ' The last lines were sent for approval.'} It is no longer open for more stock.</>
             : saved.receipt_no ? <>{num(saved.boxes)} box(es) are in on <b>{saved.receipt_no}</b> — print their labels now.{' '}
                 <Link className="btn" to={`/receipts/${saved.id}/labels?part=${saved.request_id}`}>Print labels</Link>{' '}
                 {saved.pending && <>Reps can order them once the Super Admin approves the prices. </>}
@@ -137,8 +137,8 @@ export function Receive() {
           <div className="table-wrap" style={{ marginTop: 14 }}>
             <table className="grid">
               <thead><tr>
-                <th>#</th><th>Item</th><th>Unit (contents)</th><th className="n">MRP</th><th>Expiry (month)</th><th className="n">Boxes</th>
-                <th className="n">Cost / box *</th><th />
+                <th>#</th><th>Item</th><th>Unit (contents)</th><th className="n">MRP</th><th>Expiry (month)</th><th className="n">Qty</th>
+                <th className="n">Cost / unit *</th><th />
               </tr></thead>
               <tbody>
                 {lines.map((l, n) => {
@@ -182,7 +182,7 @@ export function Receive() {
                       </select></td>
                       <td className="n"><NumberInput value={l.qty} onChange={(v) => setLine(n, { qty: v })} /></td>
                       <td className="n"><NumberInput decimals={2} value={l.cost_per_box}
-                        onChange={(v) => setLine(n, { cost_per_box: v })} placeholder="₹ per box" /></td>
+                        onChange={(v) => setLine(n, { cost_per_box: v })} placeholder="₹ per unit" /></td>
                       <td>{lines.length > 1 && <button className="small danger" onClick={() => setLines((ls) => ls.filter((_, i) => i !== n))}>Remove</button>}</td>
                     </tr>
                   );
@@ -195,7 +195,7 @@ export function Receive() {
         {truck && truck.parts.length > 0 && (
           <div className="table-wrap" style={{ marginTop: 10 }}>
             <table className="grid">
-              <thead><tr><th>Part</th><th>Sent</th><th className="n">Lines</th><th className="n">Boxes</th><th>Status</th></tr></thead>
+              <thead><tr><th>Part</th><th>Sent</th><th className="n">Lines</th><th className="n">Qty</th><th>Status</th></tr></thead>
               <tbody>{truck.parts.map((p: any, i: number) => (
                 <tr key={p.id}><td>{i + 1}</td><td>{fmtDate(String(p.requested_at).slice(0, 10))}</td><td className="n">{p.lines}</td><td className="n">{num(p.boxes)}</td>
                   <td><span className={'tag ' + (p.status === 'APPROVED' ? 'ok' : p.status === 'PENDING' ? 'warn' : 'bad')}>{p.status.toLowerCase()}</span>
@@ -206,14 +206,14 @@ export function Receive() {
           </div>
         )}
         <p className="muted" style={{ marginBottom: 0 }}>
-          Each send puts the boxes in stock with their own labels — print them straight away. Keep unloading and send more;
+          Each send puts the units in stock with their own labels — print them straight away. Keep unloading and send more;
           click <b>Truck done</b> when the truck is empty. All parts go on the truck's one receipt.
-          {!can('items.manage') && ' Reps can order the boxes once a Super Admin approves the prices. New items get their group from an Admin later.'}</p>
+          {!can('items.manage') && ' Reps can order them once a Super Admin approves the prices. New items get their group from an Admin later.'}</p>
         <div className="toolbar" style={{ marginTop: 10 }}>
           {!isNewMfr && <button className="secondary" disabled={!manufacturerId} onClick={() => setLines((ls) => [...ls, blankLine()])}>+ Add line</button>}
           <button className="secondary" disabled={!manufacturerId} onClick={addNewItem}>+ New item</button>
           <span className="grow" />
-          <span>Total boxes: <b>{totalBoxes}</b></span>
+          <span>Total qty: <b>{totalBoxes}</b></span>
           {(!mfrChosen || !vehicle) && <span className="muted">Enter the {!mfrChosen ? 'manufacturer' : 'vehicle number'} to start</span>}
           <button disabled={busy || !mfrChosen || !vehicle} onClick={() => send(false)}>{busy ? 'Sending…' : can('items.manage') ? 'Put into stock' : 'Send for approval'}</button>
           <button className="secondary" disabled={busy || !mfrChosen || !vehicle} onClick={() => send(true)}
@@ -229,7 +229,7 @@ export function Receive() {
           <div className="table-wrap">
             <table className="grid">
               <thead><tr><th>Receipt</th><th>Date</th><th>Manufacturer</th><th>Vehicle</th><th>Supplier inv.</th>
-                <th className="n">Lines</th><th className="n">Boxes</th><th>By</th><th /></tr></thead>
+                <th className="n">Lines</th><th className="n">Qty</th><th>By</th><th /></tr></thead>
               <tbody>
                 {receipts.data.map((r: any) => (
                   <tr key={r.id}>
@@ -255,7 +255,7 @@ function WaitingReceipts({ list }: { list: any[]; onChange: () => void }) {
     <Section title="Waiting for price approval (labelled, not yet orderable)" flush>
       <div className="table-wrap">
         <table className="grid">
-          <thead><tr><th>Entered</th><th>By</th><th>Receipt</th><th>Manufacturer</th><th>Vehicle</th><th>Items</th><th className="n">Boxes</th><th /></tr></thead>
+          <thead><tr><th>Entered</th><th>By</th><th>Receipt</th><th>Manufacturer</th><th>Vehicle</th><th>Items</th><th className="n">Qty</th><th /></tr></thead>
           <tbody>
             {list.map((r) => (
               <tr key={r.id}>

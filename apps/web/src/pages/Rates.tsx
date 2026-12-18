@@ -29,7 +29,7 @@ export function Rates() {
         <GroupSelect manufacturerId={manufacturerId} value={group} onChange={setGroup} />
         <input placeholder="Search item" value={q} onChange={(e) => setQ(e.target.value)} />
         <span className="grow" />
-        <span className="muted">Rates are per box, with R1 ≥ R2 ≥ R3. Changing a rate affects only orders placed afterwards.
+        <span className="muted">Rates are per unit, with R1 ≥ R2 ≥ R3. Changing a rate affects only orders placed afterwards.
           {!can('rates.manage') && can('rates.propose') && <> Your changes go to a Super Admin for <Link to="/rate-approvals">approval</Link>.</>}</span>
       </div>
       <Loading loading={loading && !data} error={error} />
