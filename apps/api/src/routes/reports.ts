@@ -33,7 +33,7 @@ const PERIOD = (col: string, i: number) => `($${i}::date IS NULL OR ${col} >= $$
 /** Reps only ever see their own orders (R12); admins may pick a rep. */
 const repFilter = (p: Params, req: FastifyRequest) => (can(req, 'orders.manage') ? p.rep_id ?? null : req.user.id);
 const SKU_JOINS = 'JOIN item i ON i.id = s.item_id JOIN manufacturer m ON m.id = i.manufacturer_id';
-const PACK = `i.unit || ' (' || i.content || ')'`;
+const PACK = `coalesce(nullif(i.content, ''), i.unit)`;   // what the pack holds, e.g. "60 PAK" (rule 18)
 
 const c = (key: string, label: string, type?: Col['type']): Col => ({ key, label, type });
 const ITEM_COLS = [c('company', 'Company'), c('item_group', 'Group'), c('item', 'Item'), c('pack', 'Pack'), c('mrp', 'MRP', 'money')];

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { api, fmtDateTime, money, num, qs, useLoad } from '../api';
+import { api, fmtDateTime, money, num, qs, useLoad, pack } from '../api';
 import { Empty, ErrorBox, GroupSelect, Loading, NumberInput, Section, useAction, useCan } from '../components';
 
 /**
@@ -45,7 +45,7 @@ export function Rates() {
                 ? <RateRow key={s.id} s={s} direct={can('rates.manage')} onSaved={reload} />
                 : (
                   <tr key={s.id} className={s.r1 === null ? 'pending' : ''}>
-                    <td>{s.manufacturer}</td><td>{s.item_group}</td><td>{s.item}</td><td>{s.unit} ({s.content})</td><td className="n">{num(s.mrp)}</td>
+                    <td>{s.manufacturer}</td><td>{s.item_group}</td><td>{s.item}</td><td>{pack(s)}</td><td className="n">{num(s.mrp)}</td>
                     <td className="n">{num(s.available_qty)}</td><td className="n">{money(s.r1)}</td><td className="n">{money(s.r2)}</td>
                     <td className="n">{money(s.r3)}</td><td>{s.rates_set_at && `${fmtDateTime(s.rates_set_at)} · ${s.rates_set_by}`}<PendingTag s={s} /></td>
                   </tr>
@@ -91,7 +91,7 @@ function RateRow({ s, direct, onSaved }: { s: any; direct: boolean; onSaved: () 
   );
   return (
     <tr className={s.r1 === null ? 'pending' : ''}>
-      <td>{s.manufacturer}</td><td>{s.item_group}</td><td>{s.item}</td><td>{s.unit} ({s.content})</td><td className="n">{num(s.mrp)}</td>
+      <td>{s.manufacturer}</td><td>{s.item_group}</td><td>{s.item}</td><td>{pack(s)}</td><td className="n">{num(s.mrp)}</td>
       <td className="n">{num(s.available_qty)}</td>
       <td className="n">{input('r1')}</td><td className="n">{input('r2')}</td><td className="n">{input('r3')}</td>
       <td>{s.rates_set_at && `${fmtDateTime(s.rates_set_at)} · ${s.rates_set_by}`}<PendingTag s={s} /></td>

@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ApiError, api, fmtDateTime, money, num, qs, useLoad } from '../api';
+import { ApiError, api, fmtDateTime, money, num, qs, useLoad, pack } from '../api';
 import { Empty, ErrorBox, Loading, Modal, NumberInput, Section, useAction, useCan, useIsPhone } from '../components';
 
 const STATUS_TAG: Record<string, string> = { DRAFT: 'grey', SUBMITTED: 'warn', CLOSED: 'ok', CANCELLED: 'grey' };
@@ -285,7 +285,7 @@ function OrderEditor({ order, onClose, onSaved }: { order: any; onClose: () => v
                 return (
                   <div key={x.sku_id} className={'card' + (n > 0 ? ' ok' : '')}>
                     <div className="t">{x.item}</div>
-                    <div className="s">{x.manufacturer}{x.item_group ? ` › ${x.item_group}` : ''} · {x.unit} ({x.content})</div>
+                    <div className="s">{x.manufacturer}{x.item_group ? ` › ${x.item_group}` : ''} · {pack(x)}</div>
                     <div className="line" style={{ marginTop: 6 }}>
                       <span>MRP {num(x.mrp)} · <b>₹{money(x.rate)}</b><div className="s">{num(x.available_qty)} available</div></span>
                       <span className="stepper">
@@ -306,7 +306,7 @@ function OrderEditor({ order, onClose, onSaved }: { order: any; onClose: () => v
               <tbody>
                 {items.slice(0, 400).map((x) => (
                   <tr key={x.sku_id} className={Number(qty[x.sku_id]) > 0 ? 'ok' : ''}>
-                    <td>{x.manufacturer}</td><td>{x.item}</td><td>{x.unit} ({x.content})</td><td className="n">{num(x.mrp)}</td>
+                    <td>{x.manufacturer}</td><td>{x.item}</td><td>{pack(x)}</td><td className="n">{num(x.mrp)}</td>
                     <td className="n">{money(x.rate)}</td><td className="n">{num(x.available_qty)}</td>
                     <td className="n"><NumberInput value={qty[x.sku_id] ?? ''} onChange={(v) => setQty({ ...qty, [x.sku_id]: v })} /></td>
                   </tr>

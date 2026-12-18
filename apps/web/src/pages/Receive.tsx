@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { api, fmtDate, num, qs, todayIso, useLoad } from '../api';
+import { api, fmtDate, num, qs, todayIso, useLoad, pack } from '../api';
 import { Empty, ErrorBox, Loading, NumberInput, Section, useAction, useAuth, useCan } from '../components';
 
 interface NewItem { name: string; unit: string; content: string; item_group: string }
@@ -137,7 +137,7 @@ export function Receive() {
           <div className="table-wrap" style={{ marginTop: 14 }}>
             <table className="grid">
               <thead><tr>
-                <th>#</th><th>Item</th><th>Unit (contents)</th><th className="n">MRP</th><th>Expiry (month)</th><th className="n">Qty</th>
+                <th>#</th><th>Item</th><th>Pack</th><th className="n">MRP</th><th>Expiry (month)</th><th className="n">Qty</th>
                 <th className="n">Cost / unit *</th><th />
               </tr></thead>
               <tbody>
@@ -162,15 +162,10 @@ export function Receive() {
                         )}
                       </td>
                       <td>{l.new_item ? (
-                        // One unit and what it holds — e.g. "BOX of 24 JAR" — on one line, so it reads as one box type.
-                        <span className="row" style={{ gap: 6, flexWrap: 'nowrap' }}>
-                          <input value={l.new_item.unit} placeholder="BOX" title="Unit (what is counted): BOX, PACKET, CASE…" list="receive-units" style={{ width: 80 }}
-                            onChange={(e) => setLine(n, { new_item: { ...l.new_item!, unit: e.target.value.toUpperCase() } })} />
-                          <span className="muted">of</span>
-                          <input value={l.new_item.content} placeholder="e.g. 24 JAR" title="What one unit contains" style={{ width: 100 }}
-                            onChange={(e) => setLine(n, { new_item: { ...l.new_item!, content: e.target.value.toUpperCase() } })} />
-                        </span>
-                      ) : item ? `${item.unit} (${item.content})` : ''}</td>
+                        // Only what the pack holds, e.g. "60 PAK" (rule 18) — the unit itself isn't asked for.
+                        <input value={l.new_item.content} placeholder="e.g. 60 PAK" title="What one pack contains" style={{ width: 110 }}
+                          onChange={(e) => setLine(n, { new_item: { ...l.new_item!, content: e.target.value.toUpperCase() } })} />
+                      ) : item ? pack(item) : ''}</td>
                       <td className="n">
                         <NumberInput decimals={2} list={`mrps-${n}`} value={l.mrp} onChange={(v) => setLine(n, { mrp: v })} />
                         <datalist id={`mrps-${n}`}>{item?.skus.map((s: any) => <option key={s.id} value={s.mrp} />)}</datalist>
@@ -189,7 +184,6 @@ export function Receive() {
                 })}
               </tbody>
             </table>
-            <datalist id="receive-units">{['BOX', 'PACKET', 'CASE', 'BAG', 'JAR', 'TRAY', 'BUNDLE'].map((u) => <option key={u} value={u} />)}</datalist>
           </div>
         )}
         {truck && truck.parts.length > 0 && (
