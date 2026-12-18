@@ -137,7 +137,7 @@ export function Receive() {
           <div className="table-wrap" style={{ marginTop: 14 }}>
             <table className="grid">
               <thead><tr>
-                <th>#</th><th>Item</th><th>Unit</th><th className="n">MRP</th><th>Expiry (month)</th><th className="n">Boxes</th>
+                <th>#</th><th>Item</th><th>Unit (contents)</th><th className="n">MRP</th><th>Expiry (month)</th><th className="n">Boxes</th>
                 <th className="n">Cost / box *</th><th />
               </tr></thead>
               <tbody>
@@ -162,12 +162,14 @@ export function Receive() {
                         )}
                       </td>
                       <td>{l.new_item ? (
-                        <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                          <input value={l.new_item.unit} placeholder="BOX" style={{ width: 90 }}
-                            onChange={(e) => setLine(n, { new_item: { ...l.new_item!, unit: e.target.value } })} />
-                          <input value={l.new_item.content} placeholder="12 JAR" style={{ width: 90 }}
-                            onChange={(e) => setLine(n, { new_item: { ...l.new_item!, content: e.target.value } })} />
-                        </div>
+                        // One unit and what it holds — e.g. "BOX of 24 JAR" — on one line, so it reads as one box type.
+                        <span className="row" style={{ gap: 6, flexWrap: 'nowrap' }}>
+                          <input value={l.new_item.unit} placeholder="BOX" title="Unit (what is counted): BOX, PACKET, CASE…" list="receive-units" style={{ width: 80 }}
+                            onChange={(e) => setLine(n, { new_item: { ...l.new_item!, unit: e.target.value.toUpperCase() } })} />
+                          <span className="muted">of</span>
+                          <input value={l.new_item.content} placeholder="e.g. 24 JAR" title="What one unit contains" style={{ width: 100 }}
+                            onChange={(e) => setLine(n, { new_item: { ...l.new_item!, content: e.target.value.toUpperCase() } })} />
+                        </span>
                       ) : item ? `${item.unit} (${item.content})` : ''}</td>
                       <td className="n">
                         <NumberInput decimals={2} list={`mrps-${n}`} value={l.mrp} onChange={(v) => setLine(n, { mrp: v })} />
@@ -187,6 +189,7 @@ export function Receive() {
                 })}
               </tbody>
             </table>
+            <datalist id="receive-units">{['BOX', 'PACKET', 'CASE', 'BAG', 'JAR', 'TRAY', 'BUNDLE'].map((u) => <option key={u} value={u} />)}</datalist>
           </div>
         )}
         {truck && truck.parts.length > 0 && (
