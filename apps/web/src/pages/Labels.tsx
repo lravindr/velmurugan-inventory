@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import JsBarcode from 'jsbarcode';
-import { api, fmtDate, num, useLoad } from '../api';
+import { api, fmtDate, num, useLoad, pack } from '../api';
 import { Loading, Section } from '../components';
 
 type Paper = 'roll' | 'a4';
@@ -49,11 +49,11 @@ export function Labels() {
           <div className="toolbar">
             <span>{r.manufacturer ?? 'Opening stock'} · {fmtDate(r.receipt_date)} · vehicle {r.vehicle_no} · <b>{labels.length}</b> labels</span>
             {r.parts?.length > 1 && <select value={partId} onChange={(e) => setSearch(e.target.value ? { part: e.target.value } : {})}>
-              <option value="">All boxes on this receipt</option>
+              <option value="">All units on this receipt</option>
               {r.parts.map((p: any, i: number) => <option key={p.id} value={p.id}>
-                Part {i + 1} · {num(p.posted.reduce((t: number, x: any) => t + x.qty, 0))} boxes</option>)}
+                Part {i + 1} · {num(p.posted.reduce((t: number, x: any) => t + x.qty, 0))} units</option>)}
             </select>}
-            <label className="row"><input type="checkbox" checked={inStockOnly} onChange={(e) => setInStockOnly(e.target.checked)} /> Only boxes in the warehouse</label>
+            <label className="row"><input type="checkbox" checked={inStockOnly} onChange={(e) => setInStockOnly(e.target.checked)} /> Only units in the warehouse</label>
             <label className="row"><input type="checkbox" checked={onePerBatch} onChange={(e) => setOnePerBatch(e.target.checked)} /> One label per batch (test print)</label>
             <select value={paper} onChange={(e) => setPaper(e.target.value as Paper)}>
               <option value="roll">Label printer roll · 50 × 30 mm, one per label</option>
@@ -83,9 +83,9 @@ function Label({ b }: { b: any }) {
   return (
     <div className="label">
       <div className="t">{b.manufacturer} · {b.item}</div>
-      <div className="m"><span>MRP ₹{num(b.mrp)}</span><span className="pack">{b.unit} ({b.content})</span><span>EXP {b.expiry}</span></div>
+      <div className="m"><span>MRP ₹{num(b.mrp)}</span><span className="pack">{pack(b)}</span><span>EXP {b.expiry}</span></div>
       <svg ref={ref} />
-      <div className="m"><span>Batch <b>{b.barcode}</b></span><span>Box <b>{b.box.seq}</b> of {b.of}</span></div>
+      <div className="m"><span>Batch <b>{b.barcode}</b></span><span><b>{b.box.seq}</b> of {b.of}</span></div>
     </div>
   );
 }

@@ -20,7 +20,7 @@ export function Dispatch() {
           {overview.data && (overview.data.length === 0 ? <Empty>No reserved orders waiting for a truck</Empty> : (
             <div className="table-wrap">
               <table className="grid">
-                <thead><tr><th>District</th><th className="n">Stores</th><th className="n">Orders</th><th className="n">Boxes</th>
+                <thead><tr><th>District</th><th className="n">Stores</th><th className="n">Orders</th><th className="n">Qty</th>
                   <th className="n">Value ₹</th><th>Oldest order</th><th className="n">Open trucks</th><th /></tr></thead>
                 <tbody>
                   {overview.data.map((d: any) => (
@@ -62,7 +62,7 @@ export function Dispatch() {
         ))}
       </Section>
       {creating && <NewLoad initial={creating} onClose={() => setCreating(null)} onCreated={(id) => nav(`/loads/${id}`)} />}
-      {!can('dispatch.plan') && <p className="muted">Open a load to scan boxes onto the truck. <Link to="/">Home</Link></p>}
+      {!can('dispatch.plan') && <p className="muted">Open a load to scan the stock onto the truck. <Link to="/">Home</Link></p>}
     </>
   );
 }

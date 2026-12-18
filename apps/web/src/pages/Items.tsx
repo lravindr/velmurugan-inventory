@@ -58,12 +58,12 @@ export function Items() {
           <div className="table-wrap">
             <table className="grid">
               <thead><tr>{grouping && <th><input type="checkbox" checked={allPicked} aria-label="Select all"
-                onChange={() => setPicked(allPicked ? new Set() : new Set(list.map((i) => i.id)))} /></th>}<th>Company</th><th>Item</th><th>Unit</th><th>Content</th><th>Group</th><th className="n">Min stock</th><th>MRPs</th>{can('items.manage') && <th />}</tr></thead>
+                onChange={() => setPicked(allPicked ? new Set() : new Set(list.map((i) => i.id)))} /></th>}<th>Company</th><th>Item</th><th>Pack</th><th>Group</th><th className="n">Min stock</th><th>MRPs</th>{can('items.manage') && <th />}</tr></thead>
               <tbody>
                 {items.data.map((i: any) => (
                   <tr key={i.id} className={(i.active ? '' : 'inactive') + (picked.has(i.id) ? ' ok' : '')}>
                     {grouping && <td><input type="checkbox" checked={picked.has(i.id)} onChange={() => toggle(i.id)} aria-label={`Select ${i.name}`} /></td>}
-                    <td>{i.manufacturer}</td><td>{i.name}</td><td>{i.unit}</td><td>{i.content}</td><td>{i.item_group || <span className="muted">—</span>}</td>
+                    <td>{i.manufacturer}</td><td>{i.name}</td><td>{i.content}</td><td>{i.item_group || <span className="muted">—</span>}</td>
                     <td className="n">{i.min_stock ?? ''}</td>
                     <td>{i.skus.map((s: any) => (
                       <span key={s.id} className={'tag ' + (s.rated ? 'ok' : 'warn')} style={{ marginRight: 4 }} title={s.rated ? 'Rates set' : 'Rates not set'}>₹{num(s.mrp)}</span>
@@ -127,12 +127,11 @@ function ItemForm({ item, manufacturers, onClose, onSaved }: { item: any; manufa
       <div className="form">
         <label>Manufacturer</label><b>{manufacturers.find((m) => m.id === Number(f.manufacturer_id))?.name}</b>
         <label>Item name</label><input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} autoFocus />
-        <label>Unit</label><input value={f.unit} onChange={(e) => setF({ ...f, unit: e.target.value })} placeholder="BOX" />
-        <label>Content</label><input value={f.content} onChange={(e) => setF({ ...f, content: e.target.value })} placeholder="12 JAR" />
+        <label>Pack</label><input value={f.content} onChange={(e) => setF({ ...f, content: e.target.value })} placeholder="60 PAK" />
         <label>Group</label>
         <input value={f.item_group} onChange={(e) => setF({ ...f, item_group: e.target.value })} placeholder="e.g. Double Egg" list="item-groups" />
         <datalist id="item-groups">{groups.data?.map((g: any) => <option key={g.name} value={g.name} />)}</datalist>
-        <label>Minimum stock</label><NumberInput className="" value={f.min_stock} onChange={(v) => setF({ ...f, min_stock: v })} placeholder="boxes, optional" />
+        <label>Minimum stock</label><NumberInput className="" value={f.min_stock} onChange={(v) => setF({ ...f, min_stock: v })} placeholder="units, optional" />
         <label>Active</label><input type="checkbox" checked={f.active} onChange={(e) => setF({ ...f, active: e.target.checked })} style={{ justifySelf: 'start' }} />
       </div>
     </Modal>

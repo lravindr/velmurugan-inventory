@@ -34,7 +34,7 @@ const rateFor = (s: SkuState, tier: number) => (tier === 1 ? s.r1 : tier === 2 ?
 function cleanLines(lines: LineInput[]): LineInput[] {
   const merged = new Map<number, number>();
   for (const l of lines) {
-    if (!Number.isInteger(l.qty) || l.qty < 0) throw new HttpError(400, 'Quantities must be whole numbers of boxes');
+    if (!Number.isInteger(l.qty) || l.qty < 0) throw new HttpError(400, 'Quantities must be whole numbers');
     merged.set(l.sku_id, (merged.get(l.sku_id) ?? 0) + l.qty);
   }
   return [...merged].map(([sku_id, qty]) => ({ sku_id, qty }));
@@ -225,7 +225,7 @@ export async function reconcileReservations(c: pg.PoolClient, skuIds: number[], 
   const admins = (await rows(c, "SELECT id FROM app_user WHERE active AND role IN ('SUPER_ADMIN', 'ADMIN')")).map((u) => u.id);
   for (const cut of cuts) {
     await refreshOrderStatus(c, cut.order_id);
-    const message = `Order ${cut.order_no}: ${cut.item} (MRP ${cut.mrp}) reduced by ${cut.qty} box(es) because stock went down.`;
+    const message = `Order ${cut.order_no}: ${cut.item} (MRP ${cut.mrp}) reduced by ${cut.qty} unit(s) because stock went down.`;
     for (const userId of new Set([cut.rep_id, ...admins])) {
       await c.query('INSERT INTO notification (user_id, message, order_id) VALUES ($1, $2, $3)', [userId, message, cut.order_id]);
     }

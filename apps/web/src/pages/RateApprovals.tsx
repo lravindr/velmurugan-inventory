@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { api, fmtDate, fmtDateTime, money, num, qs, useLoad } from '../api';
+import { api, fmtDate, fmtDateTime, money, num, qs, useLoad, pack } from '../api';
 import { Empty, ErrorBox, Loading, Modal, NumberInput, Section, useAction, useAuth, useCan } from '../components';
 
 const STATUS_TAG: Record<string, string> = { PENDING: 'warn', APPROVED: 'ok', REJECTED: 'bad', WITHDRAWN: 'grey' };
@@ -51,7 +51,7 @@ function PriceApprovals() {
                 return (
                   <tr key={r.id}>
                     <td>{fmtDateTime(r.requested_at)}</td><td>{r.requested_by}</td>
-                    <td>{r.manufacturer}</td><td>{r.item_group}</td><td>{r.item} <span className="muted">{r.unit} ({r.content})</span></td>
+                    <td>{r.manufacturer}</td><td>{r.item_group}</td><td>{r.item} <span className="muted">{pack(r)}</span></td>
                     <td className="n">{num(r.mrp)}</td><td className="n">{num(r.available_qty)}</td>
                     <td className="n">{rates(r.cur_r1, r.cur_r2, r.cur_r3)}
                       {changed && <div className="tag warn" title={`Proposed against ${rates(r.old_r1, r.old_r2, r.old_r3)}`}>changed since proposed</div>}</td>
@@ -117,7 +117,7 @@ function ReceiptApprovals() {
       {data && (data.length === 0 ? <Empty>{status === 'PENDING' ? 'No receipts waiting' : 'No decided receipts yet'}</Empty> : (
         <div className="table-wrap">
           <table className="grid">
-            <thead><tr><th>Entered</th><th>By</th><th>Receipt</th><th>Manufacturer</th><th>Vehicle</th><th>Items</th><th className="n">Lines</th><th className="n">Boxes</th>
+            <thead><tr><th>Entered</th><th>By</th><th>Receipt</th><th>Manufacturer</th><th>Vehicle</th><th>Items</th><th className="n">Lines</th><th className="n">Qty</th>
               {status === 'DECIDED' ? <th>Decision</th> : <th />}</tr></thead>
             <tbody>
               {data.map((r: any) => (
@@ -169,12 +169,12 @@ function ReviewReceipt({ r, onClose, onDone }: { r: any; onClose: () => void; on
         <button className="secondary" onClick={onClose}>Cancel</button>
         <button disabled={busy || missing} onClick={approve}>{busy ? 'Approving…' : 'Approve prices'}</button></>}>
       <ErrorBox error={error} />
-      <p style={{ marginTop: 0 }}>Entered by <b>{r.requested_by}</b> on {fmtDateTime(r.requested_at)} · the boxes are in the warehouse and labelled.
+      <p style={{ marginTop: 0 }}>Entered by <b>{r.requested_by}</b> on {fmtDateTime(r.requested_at)} · the units are in the warehouse and labelled.
         Approving releases them for reservation; reps book all future orders of each item + MRP at these rates.</p>
       <div className="table-wrap">
         <table className="grid">
-          <thead><tr><th>#</th><th>Item</th><th>Unit / content</th><th className="n">MRP</th><th>Expiry</th><th className="n">Boxes</th>
-            <th className="n">Cost / box</th><th>R1 / R2 / R3</th></tr></thead>
+          <thead><tr><th>#</th><th>Item</th><th>Pack</th><th className="n">MRP</th><th>Expiry</th><th className="n">Qty</th>
+            <th className="n">Cost / unit</th><th>R1 / R2 / R3</th></tr></thead>
           <tbody>
             {p.lines.map((l: any, n: number) => {
               const last = l.current?.last_cost;
@@ -182,7 +182,7 @@ function ReviewReceipt({ r, onClose, onDone }: { r: any; onClose: () => void; on
               return (
                 <tr key={n} className={l.current?.r1 == null ? 'pending' : ''}>
                   <td>{n + 1}</td><td>{l.item?.name}{!l.item?.item_group && <span className="muted"> · no group yet</span>}</td>
-                  <td>{l.item && `${l.item.unit}${l.item.content ? ` (${l.item.content})` : ''}`}</td><td className="n">{num(l.mrp)}</td><td>{l.expiry}</td><td className="n">{num(l.qty)}</td>
+                  <td>{l.item && pack(l.item)}</td><td className="n">{num(l.mrp)}</td><td>{l.expiry}</td><td className="n">{num(l.qty)}</td>
                   <td className="n"><b>{money(l.cost_per_box)}</b>
                     {moved && <div className={'tag ' + (Number(l.cost_per_box) > Number(last) ? 'bad' : 'ok')}>was {money(last)}</div>}</td>
                   <td><span className="row">

@@ -15,7 +15,7 @@ export function Dashboard() {
     <>
       <Notifications />
       <div className="tiles">
-        <Tile value={num(a.total_boxes)} label="Boxes in stock (sellable)" to="/stock" />
+        <Tile value={num(a.total_boxes)} label="Units in stock (sellable)" to="/stock" />
         <Tile value={num(a.skus_in_stock)} label="Item + MRP lines in stock" to="/stock" />
         {a.stock_value !== undefined && <Tile value={'₹' + money(a.stock_value)} label={
           [inWords(a.stock_value) && `₹${inWords(a.stock_value)}`, 'stock value at cost',
@@ -40,7 +40,7 @@ export function Dashboard() {
           {a.near_expiry.length === 0 ? <Empty>No batches expiring soon</Empty> : (
             <div className="table-wrap">
               <table className="grid">
-                <thead><tr><th>Company</th><th>Item</th><th className="n">MRP</th><th>Barcode</th><th>Expiry</th><th className="n">Days left</th><th className="n">Boxes</th></tr></thead>
+                <thead><tr><th>Company</th><th>Item</th><th className="n">MRP</th><th>Barcode</th><th>Expiry</th><th className="n">Days left</th><th className="n">Qty</th></tr></thead>
                 <tbody>
                   {a.near_expiry.map((b: any) => (
                     <tr key={b.id} className={b.days_left <= 30 ? 'pending' : ''}>

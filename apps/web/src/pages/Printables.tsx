@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { api, fmtDate, money, num, useLoad } from '../api';
+import { api, fmtDate, money, num, useLoad, pack } from '../api';
 import { Loading, useCan } from '../components';
 import { RecordReturn } from './Returns';
 
@@ -65,11 +65,11 @@ export function DeliveryNote() {
           <div>Vehicle {load.vehicle_no} · Driver {load.driver_name}</div></>} />
         <h3 style={{ margin: '8px 0 4px' }}>Barcodes to load</h3>
         <table className="print-table">
-          <thead><tr><th>Item</th><th>Pack</th><th className="n">MRP</th><th className="n">Boxes</th><th>Barcodes (boxes · expiry)</th></tr></thead>
+          <thead><tr><th>Item</th><th>Pack</th><th className="n">MRP</th><th className="n">Qty</th><th>Barcodes (qty · expiry)</th></tr></thead>
           <tbody>
             {items.map((x: any) => (
               <tr key={x.sku_id}>
-                <td>{x.manufacturer} · {x.item}</td><td>{x.unit} ({x.content})</td><td className="n">{num(x.mrp)}</td>
+                <td>{x.manufacturer} · {x.item}</td><td>{pack(x)}</td><td className="n">{num(x.mrp)}</td>
                 <td className="n"><b>{num(x.planned)}</b>{x.scanned > 0 && x.scanned < x.planned && <div className="muted">{num(x.scanned)} loaded</div>}</td>
                 <td>
                   {x.loaded.map((b: any) => <div key={`l${b.barcode}${b.swapped_from}`}>✓ <b>{b.barcode}</b> × {num(b.qty)} · {b.expiry}
@@ -81,17 +81,17 @@ export function DeliveryNote() {
               </tr>
             ))}
           </tbody>
-          <tfoot><tr><td colSpan={3} className="n"><b>Total boxes</b></td><td className="n"><b>{num(items.reduce((t: number, x: any) => t + x.planned, 0))}</b></td>
-            <td>{swaps > 0 && `${num(swaps)} swap(s) for a box of the same item + MRP`}</td></tr></tfoot>
+          <tfoot><tr><td colSpan={3} className="n"><b>Total qty</b></td><td className="n"><b>{num(items.reduce((t: number, x: any) => t + x.planned, 0))}</b></td>
+            <td>{swaps > 0 && `${num(swaps)} swap(s) for a unit of the same item + MRP`}</td></tr></tfoot>
         </table>
         <h3 style={{ margin: '14px 0 4px' }}>By store</h3>
         <table className="print-table">
-          <thead><tr><th>#</th><th>Store / Item</th><th>Pack</th><th className="n">MRP</th><th className="n">Boxes</th><th className="n">Loaded</th></tr></thead>
+          <thead><tr><th>#</th><th>Store / Item</th><th>Pack</th><th className="n">MRP</th><th className="n">Qty</th><th className="n">Loaded</th></tr></thead>
           <tbody>
             {[...stores.values()].map((ls, i) => [
               <tr key={`s${i}`} className="store-row"><td>{i + 1}</td><td colSpan={5}><b>{ls[0].store}</b> · {ls[0].area} · {[...new Set(ls.map((l) => l.order_no))].join(', ')}</td></tr>,
               ...ls.map((l) => (
-                <tr key={l.id}><td /><td>{l.manufacturer} · {l.item}</td><td>{l.unit} ({l.content})</td><td className="n">{num(l.mrp)}</td>
+                <tr key={l.id}><td /><td>{l.manufacturer} · {l.item}</td><td>{pack(l)}</td><td className="n">{num(l.mrp)}</td>
                   <td className="n"><b>{num(l.planned_qty)}</b></td><td className="n">{load.status === 'OPEN' && l.scanned_qty === 0 ? '☐' : num(l.scanned_qty)}</td></tr>
               )),
             ])}

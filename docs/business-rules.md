@@ -166,8 +166,10 @@ All cells confirmed by the product owner (Dec 2026).
     combined into one invoice or invoiced separately — staff choose (default: combined).
 
 ## Units, cost & pricing
-18. **Whole boxes only.** Stock, orders, loads and invoices are all in boxes (the item's
-    D.Unit, e.g. "BOX (12 JAR)"). No loose-unit sales or unit conversion.
+18. **Whole units only.** Stock, orders, loads and invoices are counted in whole units — the
+    item as received. No loose sales or unit conversion. Screens and documents say **Qty** and
+    **units**, not "boxes", and an item's pack is shown only as what it holds, e.g. "60 PAK" —
+    no "BOX" (product owner, Dec 2026). Each unit still has its own label code (R29a).
 19. **Purchase cost per batch** is entered by the Receiving Agent on every receipt line (cost
     per box, required) and checked by the Super Admin on approval (R11b). Cost figures are
     visible to Super Admins and Admins (stock value, margin reports); a Receiving Agent sees

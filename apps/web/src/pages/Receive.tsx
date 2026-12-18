@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { api, fmtDate, num, qs, todayIso, useLoad } from '../api';
+import { api, fmtDate, num, qs, todayIso, useLoad, pack } from '../api';
 import { Empty, ErrorBox, Loading, NumberInput, Section, useAction, useAuth, useCan } from '../components';
 
 interface NewItem { name: string; unit: string; content: string; item_group: string }
@@ -66,7 +66,7 @@ export function Receive() {
     const filled = lines.filter((l) => l.item_id || l.new_item?.name.trim() || l.qty || l.mrp);
     const bad = filled.findIndex((l) => !(l.new_item ? l.new_item.name.trim() : l.item_id)
       || !l.mrp || !l.expiry || !(Number(l.qty) > 0) || l.cost_per_box === '');
-    if (bad >= 0) return setError(new Error(`Line ${lines.indexOf(filled[bad]) + 1}: choose item (or name the new item), MRP, expiry, boxes and cost per box`));
+    if (bad >= 0) return setError(new Error(`Line ${lines.indexOf(filled[bad]) + 1}: choose item (or name the new item), MRP, expiry, quantity and cost per unit`));
     if (!done && filled.length === 0) return setError(new Error('Add the lines to send'));
     const body = { lines: filled.map((l) => ({ ...(l.new_item ? { new_item: l.new_item } : { item_id: Number(l.item_id) }), mrp: Number(l.mrp),
       expiry: l.expiry, qty: Number(l.qty), cost_per_box: Number(l.cost_per_box) })) };
@@ -91,7 +91,7 @@ export function Receive() {
       {saved && (
         <div className="notice no-print">
           {saved.deleted ? 'Nothing was received on that truck, so it was discarded.'
-            : saved.done ? <>Truck done.{saved.last_part?.pending && ' The last lines were sent for approval.'} It is no longer open for more boxes.</>
+            : saved.done ? <>Truck done.{saved.last_part?.pending && ' The last lines were sent for approval.'} It is no longer open for more stock.</>
             : saved.receipt_no ? <>{num(saved.boxes)} box(es) are in on <b>{saved.receipt_no}</b> — print their labels now.{' '}
                 <Link className="btn" to={`/receipts/${saved.id}/labels?part=${saved.request_id}`}>Print labels</Link>{' '}
                 {saved.pending && <>Reps can order them once the Super Admin approves the prices. </>}
@@ -130,15 +130,15 @@ export function Receive() {
           <label>Vehicle no.</label><input value={vehicle} disabled={!!truckId} onChange={(e) => setVehicle(e.target.value.toUpperCase())} placeholder="TN29AB1234" />
           <span /><span />
           <label>Supplier invoice</label><input value={supInv} disabled={!!truckId} onChange={(e) => setSupInv(e.target.value)} placeholder="optional" />
-          <label>Invoice date</label><input type="date" value={supInvDate} disabled={!!truckId} onChange={(e) => setSupInvDate(e.target.value)} />
+          <label>Invoice date</label><input type="date" value={supInvDate} max={date || todayIso()} disabled={!!truckId} onChange={(e) => setSupInvDate(e.target.value)} />
         </div>
 
         {manufacturerId && (
           <div className="table-wrap" style={{ marginTop: 14 }}>
             <table className="grid">
               <thead><tr>
-                <th>#</th><th>Item</th><th>Unit (contents)</th><th className="n">MRP</th><th>Expiry (month)</th><th className="n">Boxes</th>
-                <th className="n">Cost / box *</th><th />
+                <th>#</th><th>Item</th><th>Pack</th><th className="n">MRP</th><th>Expiry (month)</th><th className="n">Qty</th>
+                <th className="n">Cost / unit *</th><th />
               </tr></thead>
               <tbody>
                 {lines.map((l, n) => {
@@ -162,18 +162,12 @@ export function Receive() {
                         )}
                       </td>
                       <td>{l.new_item ? (
-                        // One unit and what it holds — e.g. "BOX of 24 JAR" — on one line, so it reads as one box type.
-                        <span className="row" style={{ gap: 6, flexWrap: 'nowrap' }}>
-                          <input value={l.new_item.unit} placeholder="BOX" title="Unit (what is counted): BOX, PACKET, CASE…" list="receive-units" style={{ width: 80 }}
-                            onChange={(e) => setLine(n, { new_item: { ...l.new_item!, unit: e.target.value.toUpperCase() } })} />
-                          <span className="muted">of</span>
-                          <input value={l.new_item.content} placeholder="e.g. 24 JAR" title="What one unit contains" style={{ width: 100 }}
-                            onChange={(e) => setLine(n, { new_item: { ...l.new_item!, content: e.target.value.toUpperCase() } })} />
-                        </span>
-                      ) : item ? `${item.unit} (${item.content})` : ''}</td>
+                        // Only what the pack holds, e.g. "60 PAK" (rule 18) — the unit itself isn't asked for.
+                        <input value={l.new_item.content} placeholder="e.g. 60 PAK" title="What one pack contains" style={{ width: 110 }}
+                          onChange={(e) => setLine(n, { new_item: { ...l.new_item!, content: e.target.value.toUpperCase() } })} />
+                      ) : item ? pack(item) : ''}</td>
                       <td className="n">
-                        <NumberInput decimals={2} list={`mrps-${n}`} value={l.mrp} onChange={(v) => setLine(n, { mrp: v })} />
-                        <datalist id={`mrps-${n}`}>{item?.skus.map((s: any) => <option key={s.id} value={s.mrp} />)}</datalist>
+                        <NumberInput decimals={2} value={l.mrp} onChange={(v) => setLine(n, { mrp: v })} />
                         {item && l.mrp && !item.skus.some((s: any) => s.mrp === Number(l.mrp)) && <div><span className="tag warn">new MRP</span></div>}
                       </td>
                       <td><select value={l.expiry} onChange={(e) => setLine(n, { expiry: e.target.value })}>
@@ -182,20 +176,19 @@ export function Receive() {
                       </select></td>
                       <td className="n"><NumberInput value={l.qty} onChange={(v) => setLine(n, { qty: v })} /></td>
                       <td className="n"><NumberInput decimals={2} value={l.cost_per_box}
-                        onChange={(v) => setLine(n, { cost_per_box: v })} placeholder="₹ per box" /></td>
+                        onChange={(v) => setLine(n, { cost_per_box: v })} placeholder="₹ per unit" /></td>
                       <td>{lines.length > 1 && <button className="small danger" onClick={() => setLines((ls) => ls.filter((_, i) => i !== n))}>Remove</button>}</td>
                     </tr>
                   );
                 })}
               </tbody>
             </table>
-            <datalist id="receive-units">{['BOX', 'PACKET', 'CASE', 'BAG', 'JAR', 'TRAY', 'BUNDLE'].map((u) => <option key={u} value={u} />)}</datalist>
           </div>
         )}
         {truck && truck.parts.length > 0 && (
           <div className="table-wrap" style={{ marginTop: 10 }}>
             <table className="grid">
-              <thead><tr><th>Part</th><th>Sent</th><th className="n">Lines</th><th className="n">Boxes</th><th>Status</th></tr></thead>
+              <thead><tr><th>Part</th><th>Sent</th><th className="n">Lines</th><th className="n">Qty</th><th>Status</th></tr></thead>
               <tbody>{truck.parts.map((p: any, i: number) => (
                 <tr key={p.id}><td>{i + 1}</td><td>{fmtDate(String(p.requested_at).slice(0, 10))}</td><td className="n">{p.lines}</td><td className="n">{num(p.boxes)}</td>
                   <td><span className={'tag ' + (p.status === 'APPROVED' ? 'ok' : p.status === 'PENDING' ? 'warn' : 'bad')}>{p.status.toLowerCase()}</span>
@@ -206,14 +199,14 @@ export function Receive() {
           </div>
         )}
         <p className="muted" style={{ marginBottom: 0 }}>
-          Each send puts the boxes in stock with their own labels — print them straight away. Keep unloading and send more;
+          Each send puts the units in stock with their own labels — print them straight away. Keep unloading and send more;
           click <b>Truck done</b> when the truck is empty. All parts go on the truck's one receipt.
-          {!can('items.manage') && ' Reps can order the boxes once a Super Admin approves the prices. New items get their group from an Admin later.'}</p>
+          {!can('items.manage') && ' Reps can order them once a Super Admin approves the prices. New items get their group from an Admin later.'}</p>
         <div className="toolbar" style={{ marginTop: 10 }}>
           {!isNewMfr && <button className="secondary" disabled={!manufacturerId} onClick={() => setLines((ls) => [...ls, blankLine()])}>+ Add line</button>}
           <button className="secondary" disabled={!manufacturerId} onClick={addNewItem}>+ New item</button>
           <span className="grow" />
-          <span>Total boxes: <b>{totalBoxes}</b></span>
+          <span>Total qty: <b>{totalBoxes}</b></span>
           {(!mfrChosen || !vehicle) && <span className="muted">Enter the {!mfrChosen ? 'manufacturer' : 'vehicle number'} to start</span>}
           <button disabled={busy || !mfrChosen || !vehicle} onClick={() => send(false)}>{busy ? 'Sending…' : can('items.manage') ? 'Put into stock' : 'Send for approval'}</button>
           <button className="secondary" disabled={busy || !mfrChosen || !vehicle} onClick={() => send(true)}
@@ -229,7 +222,7 @@ export function Receive() {
           <div className="table-wrap">
             <table className="grid">
               <thead><tr><th>Receipt</th><th>Date</th><th>Manufacturer</th><th>Vehicle</th><th>Supplier inv.</th>
-                <th className="n">Lines</th><th className="n">Boxes</th><th>By</th><th /></tr></thead>
+                <th className="n">Lines</th><th className="n">Qty</th><th>By</th><th /></tr></thead>
               <tbody>
                 {receipts.data.map((r: any) => (
                   <tr key={r.id}>
@@ -255,7 +248,7 @@ function WaitingReceipts({ list }: { list: any[]; onChange: () => void }) {
     <Section title="Waiting for price approval (labelled, not yet orderable)" flush>
       <div className="table-wrap">
         <table className="grid">
-          <thead><tr><th>Entered</th><th>By</th><th>Receipt</th><th>Manufacturer</th><th>Vehicle</th><th>Items</th><th className="n">Boxes</th><th /></tr></thead>
+          <thead><tr><th>Entered</th><th>By</th><th>Receipt</th><th>Manufacturer</th><th>Vehicle</th><th>Items</th><th className="n">Qty</th><th /></tr></thead>
           <tbody>
             {list.map((r) => (
               <tr key={r.id}>

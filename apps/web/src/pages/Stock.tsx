@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { api, fmtDate, fmtDateTime, money, num, qs, useLoad } from '../api';
+import { api, fmtDate, fmtDateTime, money, num, qs, useLoad, pack } from '../api';
 import { Empty, ErrorBox, GroupSelect, Loading, Modal, NumberInput, Section, useAction, useAuth, useCan } from '../components';
 
 export function Stock() {
@@ -42,7 +42,7 @@ export function Stock() {
           <input placeholder="Search item" value={q} onChange={(e) => setQ(e.target.value)} />
           {!repView && <label className="row"><input type="checkbox" checked={inStock} onChange={(e) => setInStock(e.target.checked)} /> Only with stock</label>}
           <span className="grow" />
-          <span className="muted">{repView ? 'Items you can order now: boxes free to reserve.' : 'Available = Physical − Reserved. Physical leaves out expired boxes and boxes waiting for price approval.'}</span>
+          <span className="muted">{repView ? 'Items you can order now: units free to reserve.' : 'Available = Physical − Reserved. Physical leaves out expired units and units waiting for price approval.'}</span>
         </div>
         <Loading loading={loading && !stock} error={error} />
         {stock && (stock.length === 0 ? <Empty /> : (
@@ -57,7 +57,7 @@ export function Stock() {
               <tbody>
                 {stock.map((s: any) => (
                   <tr key={s.sku_id} className={repView ? '' : 'click' + (s.low_stock ? ' pending' : '')} onClick={() => !repView && setSkuId(s.sku_id)}>
-                    <td>{s.manufacturer}</td><td>{s.item_group}</td><td>{s.item}</td><td>{s.unit} ({s.content})</td><td className="n">{num(s.mrp)}</td>
+                    <td>{s.manufacturer}</td><td>{s.item_group}</td><td>{s.item}</td><td>{pack(s)}</td><td className="n">{num(s.mrp)}</td>
                     {!repView && <><td>{s.rated ? <span className="tag ok">set</span> : <span className="tag warn">not set</span>}</td>
                     <td className="n">{num(s.physical_qty)}</td><td className="n">{num(s.reserved_qty)}</td></>}
                     <td className="n"><b>{num(s.available_qty)}</b>{!repView && s.low_stock && <span className="tag warn" style={{ marginLeft: 4 }}>low</span>}</td>
@@ -94,7 +94,7 @@ function SkuBatches({ skuId, onClose, onLedger }: { skuId: number; onClose: () =
               <thead><tr>
                 <th>Barcode</th><th>Expiry</th><th>Receipt</th><th>Date</th><th>Vehicle</th>
                 <th className="n">Received</th><th className="n">Sellable</th>
-                {can('cost.view') && <th className="n">Cost/box</th>}<th />
+                {can('cost.view') && <th className="n">Cost/unit</th>}<th />
               </tr></thead>
               <tbody>
                 {data.batches.map((b: any) => (
@@ -127,10 +127,10 @@ function EditCost({ batch, onClose, onSaved }: { batch: any; onClose: () => void
     if (ok) onSaved();
   };
   return (
-    <Modal title={`Cost per box · batch ${batch.barcode}`} onClose={onClose}
+    <Modal title={`Cost per unit · batch ${batch.barcode}`} onClose={onClose}
       actions={<><button className="secondary" onClick={onClose}>Cancel</button><button disabled={busy || cost === ''} onClick={save}>Save</button></>}>
       <ErrorBox error={error} />
-      <div className="form"><label>Cost per box (₹)</label>
+      <div className="form"><label>Cost per unit (₹)</label>
         <NumberInput className="" decimals={2} value={String(cost)} onChange={setCost} autoFocus /></div>
     </Modal>
   );

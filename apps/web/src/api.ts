@@ -73,3 +73,6 @@ export const todayIso = () => {
   const d = new Date(Date.now() + 5.5 * 3600 * 1000);  // IST
   return d.toISOString().slice(0, 10);
 };
+
+/** How an item's pack is shown: what it contains, e.g. "60 PAK" (the unit, e.g. BOX, isn't shown — rule 18). */
+export const pack = (x: { unit?: string | null; content?: string | null } | null | undefined) => (x ? (x.content || x.unit || '') : '');

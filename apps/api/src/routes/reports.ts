@@ -33,7 +33,7 @@ const PERIOD = (col: string, i: number) => `($${i}::date IS NULL OR ${col} >= $$
 /** Reps only ever see their own orders (R12); admins may pick a rep. */
 const repFilter = (p: Params, req: FastifyRequest) => (can(req, 'orders.manage') ? p.rep_id ?? null : req.user.id);
 const SKU_JOINS = 'JOIN item i ON i.id = s.item_id JOIN manufacturer m ON m.id = i.manufacturer_id';
-const PACK = `i.unit || ' (' || i.content || ')'`;
+const PACK = `coalesce(nullif(i.content, ''), i.unit)`;   // what the pack holds, e.g. "60 PAK" (rule 18)
 
 const c = (key: string, label: string, type?: Col['type']): Col => ({ key, label, type });
 const ITEM_COLS = [c('company', 'Company'), c('item_group', 'Group'), c('item', 'Item'), c('pack', 'Pack'), c('mrp', 'MRP', 'money')];
@@ -71,7 +71,7 @@ export const REPORTS: Record<string, Report> = {
     note: 'Every stock movement in the period. Search by item name or barcode.',
     run: async (p) => ({
       columns: [c('at', 'When', 'datetime'), c('barcode', 'Barcode'), c('company', 'Company'), c('item', 'Item'), c('mrp', 'MRP', 'money'),
-        c('reason', 'Movement'), c('bucket', 'Bucket'), c('qty_change', 'Boxes', 'int'), c('ref', 'Reference'), c('note', 'Note'), c('user_name', 'By')],
+        c('reason', 'Movement'), c('bucket', 'Bucket'), c('qty_change', 'Qty', 'int'), c('ref', 'Reference'), c('note', 'Note'), c('user_name', 'By')],
       rows: await rows(pool, `
         SELECT l.created_at AS at, b.barcode, m.name AS company, i.name AS item, s.mrp, l.reason, l.bucket, l.qty_change,
                coalesce(rc.receipt_no, ld.load_no, cn.cn_no, l.ref_type || ' ' || l.ref_id) AS ref, l.note, u.full_name AS user_name
@@ -90,7 +90,7 @@ export const REPORTS: Record<string, Report> = {
     run: async (p) => {
       const days = p.days ?? Number((await one(pool, "SELECT value FROM setting WHERE key = 'near_expiry_days'"))?.value ?? 60);
       return {
-        columns: [...ITEM_COLS, c('barcode', 'Barcode'), c('expiry', 'Expiry'), c('days_left', 'Days left', 'int'), c('sellable_qty', 'Boxes', 'int')],
+        columns: [...ITEM_COLS, c('barcode', 'Barcode'), c('expiry', 'Expiry'), c('days_left', 'Days left', 'int'), c('sellable_qty', 'Qty', 'int')],
         rows: await rows(pool, `
           SELECT m.name AS company, i.item_group, i.name AS item, ${PACK} AS pack, s.mrp, b.barcode, to_char(b.expiry_month, 'MM/YYYY') AS expiry,
                  (b.expiry_month + interval '1 month')::date - ${IST('now()')} AS days_left, b.sellable_qty
@@ -104,7 +104,7 @@ export const REPORTS: Record<string, Report> = {
   expired: {
     title: 'Expired stock', group: 'Stock', cap: 'reports.stock', params: ['manufacturer'],
     run: async (p) => ({
-      columns: [...ITEM_COLS, c('barcode', 'Barcode'), c('expiry', 'Expiry'), c('sellable_qty', 'Boxes', 'int')],
+      columns: [...ITEM_COLS, c('barcode', 'Barcode'), c('expiry', 'Expiry'), c('sellable_qty', 'Qty', 'int')],
       rows: await rows(pool, `
         SELECT m.name AS company, i.item_group, i.name AS item, ${PACK} AS pack, s.mrp, b.barcode, to_char(b.expiry_month, 'MM/YYYY') AS expiry, b.sellable_qty
           FROM batch b JOIN sku s ON s.id = b.sku_id ${SKU_JOINS}
@@ -126,9 +126,9 @@ export const REPORTS: Record<string, Report> = {
   },
   'stock-value': {
     title: 'Stock value at cost', group: 'Stock', cap: 'cost.view', params: ['manufacturer'],
-    note: 'Sellable, unexpired boxes × purchase cost per box. Batches without a cost are counted separately.',
+    note: 'Sellable, unexpired units × purchase cost per unit. Batches without a cost are counted separately.',
     run: async (p) => ({
-      columns: [...ITEM_COLS, c('boxes', 'Boxes', 'int'), c('value', 'Value at cost', 'money'), c('boxes_without_cost', 'Boxes without cost', 'int')],
+      columns: [...ITEM_COLS, c('boxes', 'Qty', 'int'), c('value', 'Value at cost', 'money'), c('boxes_without_cost', 'Qty without cost', 'int')],
       rows: await rows(pool, `
         SELECT m.name AS company, i.item_group, i.name AS item, ${PACK} AS pack, s.mrp, sum(b.sellable_qty)::int AS boxes,
                coalesce(sum(b.sellable_qty * b.cost_per_box), 0) AS value,
@@ -145,7 +145,7 @@ export const REPORTS: Record<string, Report> = {
     title: 'Pending reservations by district → area → store', group: 'Orders', cap: 'orders.manage', params: ['district'],
     run: async (p) => ({
       columns: [c('district', 'District'), c('area', 'Area'), c('store', 'Store'), c('order_no', 'Order'), c('submitted_at', 'Submitted', 'datetime'),
-        c('rep', 'Rep'), c('company', 'Company'), c('item', 'Item'), c('mrp', 'MRP', 'money'), c('open_qty', 'Open boxes', 'int'),
+        c('rep', 'Rep'), c('company', 'Company'), c('item', 'Item'), c('mrp', 'MRP', 'money'), c('open_qty', 'Open qty', 'int'),
         c('rate', 'Rate', 'money'), c('value', 'Value', 'money')],
       rows: await rows(pool, `
         SELECT d.name AS district, a.name AS area, st.name AS store, o.order_no, o.submitted_at, u.full_name AS rep,
@@ -163,7 +163,7 @@ export const REPORTS: Record<string, Report> = {
     note: 'Submitted orders still open after the stale-order days set in Settings.',
     run: async (p) => ({
       columns: [c('order_no', 'Order'), c('submitted_at', 'Submitted', 'datetime'), c('days_old', 'Days old', 'int'), c('store', 'Store'),
-        c('area', 'Area'), c('district', 'District'), c('rep', 'Rep'), c('open_boxes', 'Open boxes', 'int'), c('value', 'Open value', 'money')],
+        c('area', 'Area'), c('district', 'District'), c('rep', 'Rep'), c('open_boxes', 'Open qty', 'int'), c('value', 'Open value', 'money')],
       rows: await rows(pool, `
         SELECT o.order_no, o.submitted_at, ${IST('now()')} - ${IST('o.submitted_at')} AS days_old, st.name AS store, a.name AS area,
                d.name AS district, u.full_name AS rep, sum(l.qty_ordered - l.qty_invoiced - l.qty_cancelled)::int AS open_boxes,
@@ -199,7 +199,7 @@ export const REPORTS: Record<string, Report> = {
     note: 'Search by vehicle number.',
     run: async (p) => ({
       columns: [c('load_no', 'Load'), c('load_date', 'Date', 'date'), c('district', 'District'), c('vehicle_no', 'Vehicle'), c('driver_name', 'Driver'),
-        c('status', 'Status'), c('orders', 'Orders', 'int'), c('boxes', 'Boxes', 'int'), c('invoices', 'Invoices', 'int'), c('value', 'Invoiced', 'money')],
+        c('status', 'Status'), c('orders', 'Orders', 'int'), c('boxes', 'Qty', 'int'), c('invoices', 'Invoices', 'int'), c('value', 'Invoiced', 'money')],
       rows: await rows(pool, `
         SELECT ld.load_no, ld.load_date, d.name AS district, ld.vehicle_no, ld.driver_name, ld.status,
                (SELECT count(DISTINCT l.order_id) FROM load_line ll JOIN order_line l ON l.id = ll.order_line_id WHERE ll.load_id = ld.id)::int AS orders,
@@ -230,7 +230,7 @@ export const REPORTS: Record<string, Report> = {
       const sel = k.expr.map((e, n) => `${e} AS ${k.cols[n].key}`).join(', ');
       const positions = k.cols.map((_, n) => n + 1).join(', ');
       return {
-        columns: [...k.cols, c('boxes', 'Boxes sold', 'int'), c('sales', 'Sales', 'money'), c('returned_boxes', 'Boxes returned', 'int'),
+        columns: [...k.cols, c('boxes', 'Qty sold', 'int'), c('sales', 'Sales', 'money'), c('returned_boxes', 'Qty returned', 'int'),
           c('returns', 'Returns', 'money'), c('net', 'Net sales', 'money')],
         rows: await rows(pool, `
           WITH x AS (
@@ -258,7 +258,7 @@ export const REPORTS: Record<string, Report> = {
     title: 'Invoice register', group: 'Sales', cap: 'orders.manage', params: ['period', 'district'],
     run: async (p) => ({
       columns: [c('invoice_no', 'Invoice'), c('invoice_date', 'Date', 'date'), c('store_name', 'Store'), c('store_area', 'Area'), c('district', 'District'),
-        c('load_no', 'Load'), c('vehicle_no', 'Vehicle'), c('boxes', 'Boxes', 'int'), c('total', 'Amount', 'money'),
+        c('load_no', 'Load'), c('vehicle_no', 'Vehicle'), c('boxes', 'Qty', 'int'), c('total', 'Amount', 'money'),
         c('returned', 'Returned (all time)', 'money'), c('net', 'Net', 'money')],
       rows: await rows(pool, `
         SELECT v.invoice_no, v.invoice_date, v.store_name, v.store_area, v.district, ld.load_no, v.vehicle_no,
@@ -274,7 +274,7 @@ export const REPORTS: Record<string, Report> = {
     title: 'Credit note register', group: 'Sales', cap: 'orders.manage', params: ['period', 'district'],
     run: async (p) => ({
       columns: [c('cn_no', 'Credit note'), c('cn_date', 'Date', 'date'), c('invoice_no', 'Invoice'), c('invoice_date', 'Invoice date', 'date'),
-        c('store_name', 'Store'), c('district', 'District'), c('boxes', 'Boxes', 'int'), c('damaged', 'Damaged (written off)', 'int'), c('total', 'Credit', 'money'), c('received_by', 'Received by')],
+        c('store_name', 'Store'), c('district', 'District'), c('boxes', 'Qty', 'int'), c('damaged', 'Damaged (written off)', 'int'), c('total', 'Credit', 'money'), c('received_by', 'Received by')],
       rows: await rows(pool, `
         SELECT cn.cn_no, cn.cn_date, v.invoice_no, v.invoice_date, v.store_name, v.district,
                (SELECT sum(received_qty) FROM return_line WHERE credit_note_id = cn.id)::int AS boxes,
@@ -288,10 +288,10 @@ export const REPORTS: Record<string, Report> = {
   },
   margin: {
     title: 'Margin by item', group: 'Sales', cap: 'cost.view', params: ['period', 'manufacturer'],
-    note: 'Invoiced boxes in the period, valued at invoice rate and at the cost of the batch each box came from. Boxes from batches without a cost are left out of the margin.',
+    note: 'Invoiced units in the period, valued at invoice rate and at the cost of the batch each unit came from. Units from batches without a cost are left out of the margin.',
     run: async (p) => ({
-      columns: [...ITEM_COLS.filter((x) => x.key !== 'item_group'), c('boxes', 'Boxes sold', 'int'), c('sales', 'Sales', 'money'),
-        c('cost', 'Cost', 'money'), c('margin', 'Margin', 'money'), c('margin_pct', 'Margin %', 'pct'), c('boxes_without_cost', 'Boxes without cost', 'int')],
+      columns: [...ITEM_COLS.filter((x) => x.key !== 'item_group'), c('boxes', 'Qty sold', 'int'), c('sales', 'Sales', 'money'),
+        c('cost', 'Cost', 'money'), c('margin', 'Margin', 'money'), c('margin_pct', 'Margin %', 'pct'), c('boxes_without_cost', 'Qty without cost', 'int')],
       rows: await rows(pool, `
         SELECT il.manufacturer AS company, il.item_name AS item, il.pack, il.mrp, sum(x.qty)::int AS boxes, sum(x.qty * il.rate) AS sales,
                sum(x.qty * b.cost_per_box) AS cost,
@@ -310,9 +310,9 @@ export const REPORTS: Record<string, Report> = {
   // ---------- Reps ----------
   'rep-orders-by-month': {
     title: 'Rep orders by month', group: 'Reps', cap: 'orders.create', params: ['period', 'rep'],
-    note: 'Submitted orders by submission month; cancelled and auto-reduced boxes are not counted.',
+    note: 'Submitted orders by submission month; cancelled and auto-reduced units are not counted.',
     run: async (p, req) => ({
-      columns: [c('rep', 'Rep'), c('month', 'Month'), c('orders', 'Orders', 'int'), c('stores', 'Stores', 'int'), c('boxes', 'Boxes', 'int'), c('value', 'Value', 'money')],
+      columns: [c('rep', 'Rep'), c('month', 'Month'), c('orders', 'Orders', 'int'), c('stores', 'Stores', 'int'), c('boxes', 'Qty', 'int'), c('value', 'Value', 'money')],
       rows: await rows(pool, `
         SELECT u.full_name AS rep, to_char(${IST('o.submitted_at')}, 'YYYY-MM') AS month, count(DISTINCT o.id)::int AS orders,
                count(DISTINCT o.store_id)::int AS stores, sum(l.qty_ordered - l.qty_cancelled)::int AS boxes,
@@ -324,12 +324,12 @@ export const REPORTS: Record<string, Report> = {
   },
   'rep-commission': {
     title: 'Sales rep volume (for commission)', group: 'Reps', cap: 'reports.commission', params: ['period', 'rep'],
-    note: 'Per rep and item in the period: boxes ordered (by order date), invoiced (by invoice date) and returned (by credit-note date). Net = invoiced − returned. Commission itself is worked out outside the system.',
+    note: 'Per rep and item in the period: units ordered (by order date), invoiced (by invoice date) and returned (by credit-note date). Net = invoiced − returned. Commission itself is worked out outside the system.',
     run: async (p, req) => ({
       columns: [c('rep', 'Rep'), c('company', 'Company'), c('item_group', 'Group'), c('item', 'Item'), c('mrp', 'MRP', 'money'),
-        c('ordered', 'Ordered boxes', 'int'), c('invoiced', 'Invoiced boxes', 'int'), c('invoiced_value', 'Invoiced value', 'money'),
-        c('returned', 'Returned boxes', 'int'), c('returned_value', 'Returned value', 'money'),
-        c('net_boxes', 'Net boxes', 'int'), c('net_value', 'Net value', 'money')],
+        c('ordered', 'Ordered qty', 'int'), c('invoiced', 'Invoiced qty', 'int'), c('invoiced_value', 'Invoiced value', 'money'),
+        c('returned', 'Returned qty', 'int'), c('returned_value', 'Returned value', 'money'),
+        c('net_boxes', 'Net qty', 'int'), c('net_value', 'Net value', 'money')],
       rows: await rows(pool, `
         WITH x AS (
           SELECT o.rep_id, l.sku_id, (l.qty_ordered - l.qty_cancelled) AS ordered, 0 AS invoiced, 0::numeric AS invoiced_value, 0 AS returned, 0::numeric AS returned_value
@@ -358,10 +358,10 @@ export const REPORTS: Record<string, Report> = {
   },
   'rep-items-near-far': {
     title: 'Rep-wise item orders, Near / Far', group: 'Reps', cap: 'orders.create', params: ['period', 'rep', 'manufacturer'],
-    note: 'As in the old RepBulkOrders report: ordered boxes and value split by store distance.',
+    note: 'As in the old RepBulkOrders report: ordered units and value split by store distance.',
     run: async (p, req) => ({
       columns: [c('rep', 'Rep'), c('company', 'Company'), c('item_group', 'Group'), c('item', 'Item'), c('mrp', 'MRP', 'money'),
-        c('near_qty', 'Near boxes', 'int'), c('near_value', 'Near value', 'money'), c('far_qty', 'Far boxes', 'int'),
+        c('near_qty', 'Near qty', 'int'), c('near_value', 'Near value', 'money'), c('far_qty', 'Far qty', 'int'),
         c('far_value', 'Far value', 'money'), c('value', 'Total value', 'money')],
       rows: await rows(pool, `
         SELECT u.full_name AS rep, m.name AS company, i.item_group, i.name AS item, s.mrp,

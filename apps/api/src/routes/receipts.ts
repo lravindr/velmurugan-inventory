@@ -245,7 +245,7 @@ export async function receiptRoutes(app: FastifyInstance) {
     }
     return tx(async (c) => {
       const r = await pendingReceiptRequest(c, id);
-      if (!r.posted) throw new HttpError(409, 'This receipt was entered before boxes were labelled at unloading; enter it again');
+      if (!r.posted) throw new HttpError(409, 'This receipt was entered before units were labelled at unloading; enter it again');
       for (const [n, p] of (r.posted as any[]).entries()) {
         const { sku_id } = await one(c, 'SELECT sku_id FROM batch WHERE id = $1', [p.batch_id]);
         const rates = b.lines.find((f) => f.index === n)?.rates;
@@ -299,6 +299,7 @@ export async function receiptRoutes(app: FastifyInstance) {
     requireCap(req, 'stock.receive');
     const h = truckHeaderBody.parse(req.body);
     if (h.receipt_date > await todayIst(pool)) throw new HttpError(400, 'Receipt date cannot be in the future');
+    if (h.supplier_invoice_date && h.supplier_invoice_date > h.receipt_date) throw new HttpError(400, 'The supplier invoice date can\'t be after the receiving date');
     if (h.manufacturer_id) {
       const m = await one(pool, 'SELECT active FROM manufacturer WHERE id = $1', [h.manufacturer_id]);
       if (!m?.active) throw new HttpError(400, 'Choose an active manufacturer');
