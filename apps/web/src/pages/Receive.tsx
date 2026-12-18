@@ -167,8 +167,7 @@ export function Receive() {
                           onChange={(e) => setLine(n, { new_item: { ...l.new_item!, content: e.target.value.toUpperCase() } })} />
                       ) : item ? pack(item) : ''}</td>
                       <td className="n">
-                        <NumberInput decimals={2} list={`mrps-${n}`} value={l.mrp} onChange={(v) => setLine(n, { mrp: v })} />
-                        <datalist id={`mrps-${n}`}>{item?.skus.map((s: any) => <option key={s.id} value={s.mrp} />)}</datalist>
+                        <NumberInput decimals={2} value={l.mrp} onChange={(v) => setLine(n, { mrp: v })} />
                         {item && l.mrp && !item.skus.some((s: any) => s.mrp === Number(l.mrp)) && <div><span className="tag warn">new MRP</span></div>}
                       </td>
                       <td><select value={l.expiry} onChange={(e) => setLine(n, { expiry: e.target.value })}>
