@@ -299,6 +299,7 @@ export async function receiptRoutes(app: FastifyInstance) {
     requireCap(req, 'stock.receive');
     const h = truckHeaderBody.parse(req.body);
     if (h.receipt_date > await todayIst(pool)) throw new HttpError(400, 'Receipt date cannot be in the future');
+    if (h.supplier_invoice_date && h.supplier_invoice_date > h.receipt_date) throw new HttpError(400, 'The supplier invoice date can\'t be after the receiving date');
     if (h.manufacturer_id) {
       const m = await one(pool, 'SELECT active FROM manufacturer WHERE id = $1', [h.manufacturer_id]);
       if (!m?.active) throw new HttpError(400, 'Choose an active manufacturer');

@@ -29,6 +29,7 @@ export async function createReceipt(c: pg.PoolClient, userId: number, h: Receipt
   if (lines.length === 0) throw new HttpError(400, 'Add at least one line');
   const today = await todayIst(c);
   if (h.receipt_date > today) throw new HttpError(400, 'Receipt date cannot be in the future');
+  if (h.supplier_invoice_date && h.supplier_invoice_date > h.receipt_date) throw new HttpError(400, 'The supplier invoice date can\'t be after the receiving date');
   const currentMonth = today.slice(0, 7);
   const [y, m] = currentMonth.split('-').map(Number);
   const lastMonth = `${y + 2}-${String(m).padStart(2, '0')}`;   // this month + 24

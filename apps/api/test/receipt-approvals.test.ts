@@ -196,4 +196,14 @@ describe('a truck received in parts (R11e)', () => {
     assert.equal(closed.status, 409);
     assert.match(closed.body.error, /already received and closed/);
   });
+
+  it('the supplier invoice date can be up to the receiving date, never after it', async () => {
+    const { manufacturerId } = await t.makeItem();
+    const tomorrow = new Date(Date.parse(today()) + 86400000).toISOString().slice(0, 10);
+    const h = { receipt_date: today(), vehicle_no: t.unique('TN29IV'), manufacturer_id: manufacturerId };
+    const late = await t.post('/trucks', wh.token, { ...h, supplier_invoice_no: 'S1', supplier_invoice_date: tomorrow });
+    assert.equal(late.status, 400);
+    assert.match(late.body.error, /can't be after the receiving date/);
+    assert.equal((await t.post('/trucks', wh.token, { ...h, supplier_invoice_no: 'S1', supplier_invoice_date: today() })).status, 200);
+  });
 });

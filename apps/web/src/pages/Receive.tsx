@@ -130,7 +130,7 @@ export function Receive() {
           <label>Vehicle no.</label><input value={vehicle} disabled={!!truckId} onChange={(e) => setVehicle(e.target.value.toUpperCase())} placeholder="TN29AB1234" />
           <span /><span />
           <label>Supplier invoice</label><input value={supInv} disabled={!!truckId} onChange={(e) => setSupInv(e.target.value)} placeholder="optional" />
-          <label>Invoice date</label><input type="date" value={supInvDate} disabled={!!truckId} onChange={(e) => setSupInvDate(e.target.value)} />
+          <label>Invoice date</label><input type="date" value={supInvDate} max={date || todayIso()} disabled={!!truckId} onChange={(e) => setSupInvDate(e.target.value)} />
         </div>
 
         {manufacturerId && (
