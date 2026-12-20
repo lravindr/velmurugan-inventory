@@ -308,14 +308,14 @@ describe('items and rates (R1 ≥ R2 ≥ R3), set only on Approvals', () => {
 });
 
 describe('rates (only the Super Admin sets them, on Approvals, R11a)', () => {
-  it('an Admin sees R1/R2/R3 on Inventory but cannot set them; a rep and the agents never see them there', async () => {
+  it('the Admin and the Sales Rep (who quotes them) see R1/R2/R3 on Inventory but cannot set them; the agents have no Inventory', async () => {
     const f = await t.stockedItem(3);
     const admin = await t.makeUser('ADMIN');
     const row = (await t.get('/stock', admin.token)).body.find((s: any) => s.sku_id === f.skuId);
     assert.deepEqual([Number(row.r1), Number(row.r2), Number(row.r3)], [2000, 1950, 1900]);
     const rep = await t.makeUser('REP');
     const repRow = (await t.get('/stock', rep.token)).body.find((s: any) => s.sku_id === f.skuId);
-    assert.deepEqual([repRow.r1, repRow.r2, repRow.r3], [null, null, null]);
+    assert.deepEqual([Number(repRow.r1), Number(repRow.r2), Number(repRow.r3)], [2000, 1950, 1900]);
     assert.equal((await t.get('/stock', (await t.makeUser('RECEIVING')).token)).status, 403);
     assert.equal((await t.put(`/skus/${f.skuId}/rates`, admin.token, { r1: 1, r2: 1, r3: 1 })).status, 404, 'no Rate Update');
     assert.equal((await t.post(`/skus/${f.skuId}/rate-requests`, admin.token, { r1: 1, r2: 1, r3: 1 })).status, 404, 'no proposals');

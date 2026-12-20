@@ -58,7 +58,9 @@ export async function stockRoutes(app: FastifyInstance) {
          -- A Sales Rep sees only what can be ordered now: free boxes of rated, active items.
          AND (NOT $5 OR (st.physical_qty - st.reserved_qty > 0 AND s.r1 IS NOT NULL AND i.active AND m.active))
        ORDER BY m.name, i.name, s.mrp
-       LIMIT 5000`, [q.manufacturer_id ?? null, q.q || null, q.in_stock ?? null, q.item_group || null, req.user.role === 'SALES_REP', q.ungrouped ?? null, can(req, 'rates.view')]);
+       LIMIT 5000`, [q.manufacturer_id ?? null, q.q || null, q.in_stock ?? null, q.item_group || null, req.user.role === 'SALES_REP', q.ungrouped ?? null,
+           // R1/R2/R3: the Admin and Super Admin, and the Sales Rep, who quotes them to stores (MRP is the shop's selling price).
+           can(req, 'rates.view') || req.user.role === 'SALES_REP']);
   });
 
   app.get('/stock/skus/:id', async (req) => {

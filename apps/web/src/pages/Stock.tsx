@@ -13,7 +13,8 @@ export function Stock() {
   const grouping = !repView && can('items.group');
   const editable = !repView && can('items.manage');
   // R1/R2/R3 are set only on Approvals (when goods arrive); Inventory shows them to the Admin and Super Admin.
-  const showRates = !repView && can('rates.view');
+  // A Sales Rep sees them too: R1/R2/R3 is what they quote to the store; the MRP is the store's selling price.
+  const showRates = repView || can('rates.view');
   const [ungrouped, setUngrouped] = useState(false);
   const [picked, setPicked] = useState<Set<number>>(new Set());
   const [editing, setEditing] = useState<any>(null);
@@ -65,7 +66,7 @@ export function Stock() {
           {!repView && <label className="row"><input type="checkbox" checked={inStock} onChange={(e) => setInStock(e.target.checked)} /> Only with stock</label>}
           {grouping && <label className="row"><input type="checkbox" checked={ungrouped} onChange={(e) => { setUngrouped(e.target.checked); setPicked(new Set()); }} /> Ungrouped only</label>}
           <span className="grow" />
-          <span className="muted">{repView ? 'Items you can order now: units free to reserve.' : 'Available = Physical − Reserved. Physical leaves out expired units and units waiting for price approval.'}</span>
+          <span className="muted">{repView ? "Items you can order now. Quote R1, R2 or R3 by the store's tier; MRP is the store's selling price." : 'Available = Physical − Reserved. Physical leaves out expired units and units waiting for price approval.'}</span>
         </div>
         {grouping && <SetGroup ids={[...picked]} manufacturerId={manufacturerId ? Number(manufacturerId) : null} onDone={reloadAll} />}
         <Loading loading={loading && !stock} error={error} />
@@ -76,7 +77,8 @@ export function Stock() {
                 {grouping && <th><input type="checkbox" checked={allPicked} aria-label="Select all"
                   onChange={() => setPicked(allPicked ? new Set() : new Set(itemIds))} /></th>}
                 <th>Company</th><th>Group</th><th>Item</th><th>Packaging</th><th>Unit</th><th className="n">MRP</th>
-                {!repView && <>{showRates ? <><th className="n">R1</th><th className="n">R2</th><th className="n">R3</th></> : <th>Rates</th>}<th className="n">Physical</th><th className="n">Reserved</th></>}<th className="n">Available</th>
+                {showRates ? <><th className="n">R1</th><th className="n">R2</th><th className="n">R3</th></> : !repView && <th>Rates</th>}
+                {!repView && <><th className="n">Physical</th><th className="n">Reserved</th></>}<th className="n">Available</th>
                 {!repView && <th className="n" title="Received and labelled, waiting for the Super Admin to approve the prices">Waiting approval</th>}
                 {!repView && <th className="n">Expired</th>}
                 {!repView && <th className="n">Min stock</th>}
@@ -88,10 +90,11 @@ export function Stock() {
                     + (s.active && s.manufacturer_active ? '' : ' inactive')} onClick={() => !repView && setSkuId(s.sku_id)}>
                     {grouping && <td onClick={stop}><input type="checkbox" checked={picked.has(s.item_id)} onChange={() => toggle(s.item_id)} aria-label={`Select ${s.item}`} /></td>}
                     <td>{s.manufacturer}</td><td>{s.item_group}</td><td>{s.item}</td><td>{packaging(s)}</td><td>{pack(s)}</td><td className="n">{num(s.mrp)}</td>
-                    {!repView && <>{showRates
+                    {showRates
                       ? s.rated ? <><td className="n">{money(s.r1)}</td><td className="n">{money(s.r2)}</td><td className="n">{money(s.r3)}</td></>
                         : <td colSpan={3}><span className="tag warn">set on Approvals</span></td>
-                      : <td>{s.rated ? <span className="tag ok">set</span> : <span className="tag warn">not set</span>}</td>}
+                      : !repView && <td>{s.rated ? <span className="tag ok">set</span> : <span className="tag warn">not set</span>}</td>}
+                    {!repView && <>
                     <td className="n">{num(s.physical_qty)}</td><td className="n">{num(s.reserved_qty)}</td></>}
                     <td className="n"><b>{num(s.available_qty)}</b>{!repView && s.low_stock && <span className="tag warn" style={{ marginLeft: 4 }}>low</span>}</td>
                     {!repView && <td className="n">{s.pending_qty ? <span className="tag warn">{num(s.pending_qty)}</span> : ''}</td>}

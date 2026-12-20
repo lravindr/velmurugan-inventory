@@ -67,7 +67,7 @@
       sees only their own orders. Generates each order's **Delivery Note** and, once the
       Delivery Agent confirms it, its **invoice** (R3). No Dashboard, Approvals or Reports —
       they start on Orders, and see their own orders' invoices. Their Inventory page lists only what they can order now: free units of
-      rated, active items (company, group, item, unit, MRP, available). Paid commission on volume — worked out outside the system from the
+      rated, active items (company, group, item, packaging, unit, MRP, **R1/R2/R3** — the rates they quote to stores by tier; MRP is the store's selling price — and available). Paid commission on volume — worked out outside the system from the
       Super Admin's commission report (R38a).
     - **Receiving Agent:** receives and labels trucks; every receipt's prices wait for a
       Super Admin (R11b). Handles **returns end to end** (R16). Sees
@@ -77,8 +77,8 @@
       takes it), loads each by barcode, reduces or removes items if needed and confirms it
       (R3, R7). No invoicing, no cancelling. Only Dispatch: no Dashboard, Inventory or Stores
       screens. They see the waiting Delivery Notes and the ones they took.
-11. **Rates are Super Admin only, and set only on Approvals.** The Admin sees them (R1/R2/R3
-    columns on Inventory) but cannot change them. There is no Rate Update screen.
+11. **Rates are Super Admin only, and set only on Approvals.** The Admin and the Sales Rep see
+    them (R1/R2/R3 columns on Inventory) but cannot change them. There is no Rate Update screen.
 11a. **No price proposals** (product owner, Dec 2026). Rates are set when goods arrive: the
     Super Admin gives a new item or new MRP its R1/R2/R3 while approving the receipt (R11b).
     Rates change only when the next receipt of that item + MRP is approved — a mistake
