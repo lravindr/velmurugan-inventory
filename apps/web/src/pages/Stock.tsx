@@ -27,7 +27,7 @@ export function Stock() {
 
   return (
     <>
-      <Section title="Stock by item and MRP" actions={
+      <Section title="Inventory · by product (item + MRP)" actions={
         <form onSubmit={findBarcode} className="row">
           <input placeholder="Scan / type barcode" value={barcode} onChange={(e) => setBarcode(e.target.value)} />
           <button type="submit" disabled={!barcode}>Find</button>

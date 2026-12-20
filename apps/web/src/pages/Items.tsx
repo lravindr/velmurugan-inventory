@@ -43,7 +43,7 @@ export function Items() {
         </div>
       </Section>
 
-      <Section title="Items" actions={can('stock.receive') && <span className="muted">New manufacturers, items and MRPs are added on <Link to="/receive">Receive</Link>.</span>}>
+      <Section title="Products" actions={can('stock.receive') && <span className="muted">New manufacturers, items and MRPs are added on <Link to="/receive">Receive</Link>.</span>}>
         <div className="toolbar">
           {!ungrouped && <GroupSelect manufacturerId={manufacturerId} value={group} onChange={setGroup} />}
           <input placeholder="Search item" value={q} onChange={(e) => setQ(e.target.value)} />
@@ -122,7 +122,7 @@ function ItemForm({ item, manufacturers, onClose, onSaved }: { item: any; manufa
     if (ok) onSaved();
   };
   return (
-    <Modal title="Edit item" onClose={onClose}
+    <Modal title="Edit product" onClose={onClose}
       actions={<><button className="secondary" onClick={onClose}>Cancel</button><button disabled={busy || !f.name || !f.manufacturer_id} onClick={save}>Save</button></>}>
       <ErrorBox error={error} />
       <div className="form">

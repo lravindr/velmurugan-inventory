@@ -15,8 +15,8 @@ export function Dashboard() {
     <>
       <Notifications />
       <div className="tiles">
-        <Tile value={num(a.total_boxes)} label="Units in stock (sellable)" to="/stock" />
-        <Tile value={num(a.skus_in_stock)} label="Item + MRP lines in stock" to="/stock" />
+        <Tile value={num(a.total_boxes)} label="Units in stock (sellable)" to="/inventory" />
+        <Tile value={num(a.skus_in_stock)} label="Item + MRP lines in stock" to="/inventory" />
         <Tile value={a.near_expiry.length} label={`Batches expiring within ${a.near_expiry_days} days`} warn={a.near_expiry.length > 0}
           anchor={manageExpiry ? 'near-expiry' : undefined} />
         <Tile value={a.low_stock.length} label="Items below minimum stock" warn={a.low_stock.length > 0} />

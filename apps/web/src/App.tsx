@@ -28,11 +28,11 @@ const NAV: { to: string; label: string; cap?: Cap; or?: Cap }[] = [
   { to: '/invoices', label: 'Invoices', cap: 'invoices.view' },
   { to: '/returns', label: 'Returns', cap: 'returns.receive', or: 'returns.view' },
   { to: '/reports', label: 'Reports', cap: 'reports.view' },
-  { to: '/stock', label: 'Stock', cap: 'stock.view' },
+  { to: '/inventory', label: 'Inventory', cap: 'stock.view' },
   { to: '/receive', label: 'Receive', cap: 'stock.receive' },
   { to: '/rates', label: 'Rate Update', cap: 'rates.view' },
   { to: '/rate-approvals', label: 'Approvals', cap: 'rates.view' },
-  { to: '/items', label: 'Items', cap: 'items.group' },
+  { to: '/products', label: 'Products', cap: 'items.group' },
   { to: '/stores', label: 'Stores', cap: 'stores.view' },
 ];
 
@@ -94,12 +94,14 @@ export function App() {
           {(can('returns.receive') || can('returns.view')) && <Route path="/returns" element={<Returns />} />}
           {(can('returns.receive') || can('returns.view')) && <Route path="/credit-notes/:id" element={<CreditNotePrint />} />}
           {can('reports.view') && <Route path="/reports" element={<Reports />} />}
-          {can('stock.view') && <Route path="/stock" element={<Stock />} />}
+          {can('stock.view') && <Route path="/inventory" element={<Stock />} />}
+          {can('stock.view') && <Route path="/stock" element={<Navigate to="/inventory" replace />} />}
           {can('stock.receive') && <Route path="/receive" element={<Receive />} />}
           {(can('stock.view') || can('stock.receive')) && <Route path="/receipts/:id/labels" element={<Labels />} />}
           {can('rates.view') && <Route path="/rates" element={<Rates />} />}
           {can('rates.view') && <Route path="/rate-approvals" element={<RateApprovals />} />}
-          {can('items.group') && <Route path="/items" element={<Items />} />}
+          {can('items.group') && <Route path="/products" element={<Items />} />}
+          {can('items.group') && <Route path="/items" element={<Navigate to="/products" replace />} />}
           {can('stores.view') && <Route path="/stores" element={<Stores />} />}
           {can('users.manage') && <Route path="/users" element={<Users />} />}
           {can('settings.manage') && <Route path="/settings" element={<Settings />} />}
