@@ -32,6 +32,14 @@ a { color: inherit; }
 }
 .topbar nav a:hover { background: #2a2a2a; }
 .topbar nav a.active { background: var(--yellow); color: #000; font-weight: 600; }
+.nav-group { position: relative; }
+.nav-group > button { background: none; border: 0; color: #ddd; font: inherit; font-size: 13px; padding: 6px 10px; border-radius: 4px; cursor: pointer; min-height: 0; }
+.nav-group > button:hover { background: #2a2a2a; }
+.nav-group > button.active { background: var(--yellow); color: #000; font-weight: 600; }
+.nav-menu { display: none; position: absolute; top: calc(100% + 4px); left: 0; min-width: 160px; background: var(--bar);
+  border: 1px solid #333; border-radius: 6px; padding: 4px; box-shadow: 0 6px 18px rgba(0,0,0,.35); z-index: 20; flex-direction: column; }
+.nav-group.open .nav-menu { display: flex; }
+.topbar .nav-menu a { padding: 8px 10px; }
 .topbar .who { font-size: 12px; color: #ccc; text-align: right; white-space: nowrap; }
 .topbar .who button { margin-left: 6px; }
 .profile { position: relative; }
@@ -190,6 +198,11 @@ button.card:hover { background: #fff; }
   .profile { order: 2; }
   .topbar.open nav { display: flex; flex-direction: column; width: 100%; }
   .topbar.open nav a { padding: 10px 12px; font-size: 15px; }
+  /* On the phone menu every group is listed open, its name as a small heading. */
+  .topbar.open .nav-group > button { display: block; width: 100%; text-align: left; background: none; color: #998; font-size: 11px;
+    text-transform: uppercase; letter-spacing: .5px; padding: 10px 12px 2px; pointer-events: none; }
+  .topbar.open .nav-group .caret { display: none; }
+  .topbar.open .nav-menu { display: flex; position: static; border: 0; box-shadow: none; padding: 0; background: none; }
   .topbar.open .who { display: block; width: 100%; text-align: left; padding: 6px 12px 4px; }
   .section > .body { padding: 8px; }
   .toolbar > input, .toolbar > select { flex: 1 1 100%; }

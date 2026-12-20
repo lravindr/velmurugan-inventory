@@ -20,19 +20,60 @@ import { CreditNotePrint, InvoicePrint, DeliveryNote } from './pages/Printables'
 import { Returns } from './pages/Returns';
 import { Reports } from './pages/Reports';
 
-const NAV: { to: string; label: string; cap?: Cap; or?: Cap }[] = [
+type NavItem = { to: string; label: string; cap?: Cap; or?: Cap; group?: string };
+const NAV: NavItem[] = [
   { to: '/', label: 'Dashboard', cap: 'dashboard.view' },
-  { to: '/orders', label: 'Orders', cap: 'orders.create' },
-  { to: '/dispatch', label: 'Dispatch', cap: 'dispatch.scan' },
-  { to: '/invoices', label: 'Invoices', cap: 'invoices.view' },
-  { to: '/returns', label: 'Returns', cap: 'returns.receive', or: 'returns.view' },
+  { to: '/orders', label: 'Orders', cap: 'orders.create', group: 'Sales' },
+  { to: '/invoices', label: 'Invoices', cap: 'invoices.view', group: 'Sales' },
+  { to: '/stores', label: 'Stores', cap: 'stores.view', group: 'Sales' },
+  { to: '/inventory', label: 'Inventory', cap: 'stock.view', group: 'Warehouse' },
+  { to: '/receive', label: 'Receive', cap: 'stock.receive', group: 'Warehouse' },
+  { to: '/dispatch', label: 'Dispatch', cap: 'dispatch.scan', group: 'Warehouse' },
+  { to: '/returns', label: 'Returns', cap: 'returns.receive', or: 'returns.view', group: 'Warehouse' },
+  { to: '/rates', label: 'Rate Update', cap: 'rates.view', group: 'Prices' },
+  { to: '/rate-approvals', label: 'Approvals', cap: 'rates.view', group: 'Prices' },
   { to: '/reports', label: 'Reports', cap: 'reports.view' },
-  { to: '/inventory', label: 'Inventory', cap: 'stock.view' },
-  { to: '/receive', label: 'Receive', cap: 'stock.receive' },
-  { to: '/rates', label: 'Rate Update', cap: 'rates.view' },
-  { to: '/stores', label: 'Stores', cap: 'stores.view' },
-  { to: '/rate-approvals', label: 'Approvals', cap: 'rates.view' },
 ];
+/** Up to this many tabs stay a plain row (Sales Rep, the agents); more are grouped into drop-down menus. */
+const FLAT_UP_TO = 6;
+
+/** The top bar's tabs: plain links, or for the Admin / Super Admin drop-down groups (Sales, Warehouse, Prices). */
+function TopNav({ items }: { items: NavItem[] }) {
+  const location = useLocation();
+  const [open, setOpen] = useState<string | null>(null);
+  const ref = useRef<HTMLElement>(null);
+  useEffect(() => setOpen(null), [location.pathname]);
+  useEffect(() => {
+    const close = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(null); };
+    document.addEventListener('mousedown', close);
+    return () => document.removeEventListener('mousedown', close);
+  }, []);
+  const link = (n: NavItem) => <NavLink key={n.to} to={n.to} end={n.to === '/'}>{n.label}</NavLink>;
+  if (items.length <= FLAT_UP_TO) return <nav ref={ref}>{items.map(link)}</nav>;
+  // Keep the NAV order; a group appears where its first tab is, and a group with one tab is just that tab.
+  const parts: (NavItem | { group: string; items: NavItem[] })[] = [];
+  for (const n of items) {
+    if (!n.group) { parts.push(n); continue; }
+    const g = parts.find((p): p is { group: string; items: NavItem[] } => 'items' in p && p.group === n.group);
+    if (g) g.items.push(n); else parts.push({ group: n.group, items: [n] });
+  }
+  const here = (n: NavItem) => location.pathname === n.to || location.pathname.startsWith(n.to + '/');
+  return (
+    <nav ref={ref}>
+      {parts.map((p) => {
+        if (!('items' in p)) return link(p);
+        if (p.items.length === 1) return link(p.items[0]);
+        return (
+          <div key={p.group} className={'nav-group' + (open === p.group ? ' open' : '')}>
+            <button type="button" className={p.items.some(here) ? 'active' : ''} aria-expanded={open === p.group}
+              onClick={() => setOpen(open === p.group ? null : p.group)}>{p.group} <span className="caret">▾</span></button>
+            <div className="nav-menu">{p.items.map(link)}</div>
+          </div>
+        );
+      })}
+    </nav>
+  );
+}
 
 export function App() {
   const [me, setMe] = useState<Me | null | undefined>(undefined);
@@ -71,11 +112,7 @@ export function App() {
       <header className={'topbar' + (menuOpen ? ' open' : '')}>
         <div className="brand">{company}<small>Inventory</small></div>
         <button className="menu-toggle secondary" onClick={() => setMenuOpen(!menuOpen)} aria-expanded={menuOpen}>☰ Menu</button>
-        <nav>
-          {NAV.filter((n) => can(n.cap) || (!!n.or && can(n.or))).map((n) => (
-            <NavLink key={n.to} to={n.to} end={n.to === '/'}>{n.label}</NavLink>
-          ))}
-        </nav>
+        <TopNav items={NAV.filter((n) => can(n.cap) || (!!n.or && can(n.or)))} />
         <ProfileMenu name={me.user.full_name} role={roleText(me.user)} canSettings={can('settings.manage')} canUsers={can('users.manage')}
           onPassword={() => setChangingPassword(true)} onSignOut={logout} />
       </header>
