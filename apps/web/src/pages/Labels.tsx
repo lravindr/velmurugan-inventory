@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import JsBarcode from 'jsbarcode';
+import '@fontsource/atkinson-hyperlegible-next/700.css';   // label text: bundled, so every computer prints the same
 import { api, fmtDate, num, useLoad, pack } from '../api';
 import { Loading, Section } from '../components';
 

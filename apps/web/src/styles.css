@@ -143,12 +143,12 @@ table.grid tr.inactive td { color: #999; }
 
 /* Barcode labels */
 .labels { display: flex; flex-wrap: wrap; gap: 4mm; }
-.label { width: 50mm; height: 30mm; border: 1px dashed #999; padding: 1.5mm 2mm; background: #fff; overflow: hidden; display: flex; flex-direction: column; }
+.label { font-family: 'Atkinson Hyperlegible Next', Arial, sans-serif; font-weight: 700; width: 50mm; height: 30mm; border: 1px dashed #999; padding: 1.5mm 2mm; background: #fff; overflow: hidden; display: flex; flex-direction: column; }
 .label .t { font-size: 8pt; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .label .m { font-size: 7.5pt; display: flex; justify-content: space-between; gap: 1.5mm; white-space: nowrap; }
 /* MRP and expiry always show in full; a long pack description gives way. */
 .label .m span { flex-shrink: 0; }
-.label .m.one { display: block; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
+.label .m.one { display: block; overflow: hidden; text-overflow: ellipsis; }
 .label .m span.pack { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .label svg { width: 100%; height: auto; max-height: 17mm; flex: 1; min-height: 0; }
 /* A4 documents: invoices and load sheets */
