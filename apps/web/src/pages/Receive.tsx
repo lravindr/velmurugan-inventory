@@ -53,10 +53,21 @@ export function Receive() {
     () => (manufacturerId && !isNewMfr ? api(`/items${qs({ manufacturer_id: manufacturerId })}`) : Promise.resolve([])), [manufacturerId]);
   const receipts = useLoad(() => api('/receipts'), []);
   const waiting = useLoad(() => api('/receipt-requests'), []);
-  // Every active item + MRP is its own choice; an item never received yet (no MRP) is picked and its MRP typed.
-  const products: { value: string; label: string }[] = useMemo(() => ((items ?? []) as any[]).filter((i: any) => i.active).flatMap((i: any) => (i.skus?.length
-    ? [...i.skus].sort((a: any, b: any) => a.mrp - b.mrp).map((k: any) => ({ value: `${i.id}|${Number(k.mrp)}`, label: `${i.name} · ${pack(i)} · ₹${num(k.mrp)}` }))
-    : [{ value: `${i.id}|`, label: `${i.name} · ${pack(i)}` }])), [items]);
+  // Every active item + MRP is its own choice, shown short as "name · ₹MRP" (packaging and unit have their own columns);
+  // the unit is added only where the same name and MRP exist with different units. An item never received yet (no MRP)
+  // is picked by name and its MRP typed.
+  const products: { value: string; label: string }[] = useMemo(() => {
+    const list = ((items ?? []) as any[]).filter((i) => i.active).flatMap((i) => (i.skus?.length
+      ? [...i.skus].sort((a: any, b: any) => a.mrp - b.mrp).map((k: any) => ({ i, mrp: Number(k.mrp) }))
+      : [{ i, mrp: null as number | null }]));
+    const key = (x: { i: any; mrp: number | null }) => `${x.i.name.trim().toUpperCase()}|${x.mrp}`;
+    const seen = new Map<string, number>();
+    list.forEach((x) => seen.set(key(x), (seen.get(key(x)) ?? 0) + 1));
+    return list.map((x) => ({
+      value: `${x.i.id}|${x.mrp ?? ''}`,
+      label: [x.i.name, seen.get(key(x))! > 1 ? pack(x.i) : '', x.mrp !== null ? `₹${num(x.mrp)}` : ''].filter(Boolean).join(' · '),
+    }));
+  }, [items]);
   const itemById = useMemo(() => new Map((items ?? []).map((i: any) => [String(i.id), i])), [items]);
 
   // Filling in the last line opens an empty one below it, so there's no "add line" button.
@@ -166,7 +177,7 @@ export function Receive() {
                         ) : (
                           <span className="row" style={{ gap: 6, flexWrap: 'nowrap' }}>
                             {/* A product is item + packaging + unit + MRP (rule 18a): picking one fixes the MRP. */}
-                            <select value={l.item_id ? `${l.item_id}|${l.mrp}` : ''} style={{ width: 320 }}
+                            <select value={l.item_id ? `${l.item_id}|${l.mrp}` : ''} style={{ width: 240 }}
                               onChange={(e) => { const [id, mrp] = e.target.value.split('|'); setLine(n, { item_id: id ?? '', mrp: mrp ?? '' }); }}>
                               <option value="">Choose item…</option>
                               {products.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
