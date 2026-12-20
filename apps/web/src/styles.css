@@ -148,6 +148,7 @@ table.grid tr.inactive td { color: #999; }
 .label .m { font-size: 7.5pt; display: flex; justify-content: space-between; gap: 1.5mm; white-space: nowrap; }
 /* MRP and expiry always show in full; a long pack description gives way. */
 .label .m span { flex-shrink: 0; }
+.label .m.one { display: block; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
 .label .m span.pack { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .label svg { width: 100%; height: auto; max-height: 17mm; flex: 1; min-height: 0; }
 /* A4 documents: invoices and load sheets */

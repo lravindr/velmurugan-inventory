@@ -75,6 +75,13 @@ export function Labels() {
   );
 }
 
+/** 08/2027 or 2027-08 → 08/27, so MRP, expiry and unit fit on one line. */
+const shortExpiry = (e: string) => {
+  const m = /^(\d{2})\/(\d{4})$/.exec(e) ?? /^(\d{4})-(\d{2})$/.exec(e);
+  if (!m) return e;
+  return m[1].length === 2 ? `${m[1]}/${m[2].slice(2)}` : `${m[2]}/${m[1].slice(2)}`;
+};
+
 function Label({ b }: { b: any }) {
   const ref = useRef<SVGSVGElement>(null);
   useEffect(() => {
@@ -83,8 +90,7 @@ function Label({ b }: { b: any }) {
   return (
     <div className="label">
       <div className="t">{b.manufacturer} · {b.item}</div>
-      <div className="m"><span>MRP ₹{num(b.mrp)}</span><span>EXP {b.expiry}</span></div>
-      <div className="m"><span className="pack">{pack(b)}</span></div>
+      <div className="m one">₹{num(b.mrp)} - {shortExpiry(b.expiry)} - {pack(b)}</div>
       <svg ref={ref} />
     </div>
   );
