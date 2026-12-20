@@ -34,7 +34,7 @@ export async function invoiceRoutes(app: FastifyInstance) {
                                 WHERE v.id = $1 AND ($2::int IS NULL OR ld.created_by = $2)`, [id, req.user.role === 'DELIVERY_AGENT' ? req.user.id : null]);
     if (!inv) throw notFound('Invoice');
     const lines = await rows(pool, `
-      SELECT il.id, il.manufacturer, il.item_name, il.pack, il.mrp, il.qty, il.rate, il.amount, o.order_no,
+      SELECT il.id, il.manufacturer, il.item_name, il.packaging, il.pack, il.mrp, il.qty, il.rate, il.amount, o.order_no,
              (SELECT string_agg(b.barcode, ', ' ORDER BY b.barcode) FROM invoice_line_batch x JOIN batch b ON b.id = x.batch_id
                WHERE x.invoice_line_id = il.id) AS barcodes
         FROM invoice_line il JOIN order_line l ON l.id = il.order_line_id JOIN sales_order o ON o.id = l.order_id

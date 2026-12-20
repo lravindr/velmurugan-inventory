@@ -396,9 +396,9 @@ export async function dispatchRoutes(app: FastifyInstance) {
         }
         for (const l of group) {
           const il = await one(c, `
-            INSERT INTO invoice_line (invoice_id, order_line_id, sku_id, manufacturer, item_name, pack, mrp, qty, rate, amount)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id`,
-            [inv.id, l.order_line_id, l.sku_id, l.manufacturer, l.item, (l.content || l.unit), l.mrp, l.planned_qty, l.rate,
+            INSERT INTO invoice_line (invoice_id, order_line_id, sku_id, manufacturer, item_name, packaging, pack, mrp, qty, rate, amount)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id`,
+            [inv.id, l.order_line_id, l.sku_id, l.manufacturer, l.item, l.unit, l.content, l.mrp, l.planned_qty, l.rate,
              Math.round(l.planned_qty * l.rate * 100) / 100]);
           await c.query(`INSERT INTO invoice_line_batch (invoice_line_id, batch_id, qty)
                          SELECT $1, batch_id, sum(qty) FROM load_scan WHERE load_line_id = $2 GROUP BY batch_id`, [il.id, l.id]);

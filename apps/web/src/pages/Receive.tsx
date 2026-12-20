@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { api, fmtDate, num, qs, todayIso, useLoad, pack } from '../api';
-import { Empty, ErrorBox, Loading, NumberInput, Section, useAction, useAuth, useCan } from '../components';
+import { api, fmtDate, num, qs, todayIso, useLoad, pack, packaging } from '../api';
+import { Empty, ErrorBox, ItemPackInput, Loading, NumberInput, PackagingSelect, Section, splitPack, useAction, useAuth, useCan, useItemUnits } from '../components';
 
 interface NewItem { name: string; unit: string; content: string; item_group: string }
 interface Line { item_id: string; new_item: NewItem | null; mrp: string; expiry: string; qty: string; cost_per_box: string }
@@ -47,6 +47,7 @@ export function Receive() {
   };
 
   const { data: manufacturers } = useLoad(() => api('/manufacturers'), []);
+  const units = useItemUnits();
   const { data: items } = useLoad(
     () => (manufacturerId && !isNewMfr ? api(`/items${qs({ manufacturer_id: manufacturerId })}`) : Promise.resolve([])), [manufacturerId]);
   const receipts = useLoad(() => api('/receipts'), []);
@@ -64,9 +65,10 @@ export function Receive() {
   // Sends the lines on screen as one part of the truck; with `done`, it also closes the truck (R11e).
   const send = async (done: boolean) => {
     const filled = lines.filter((l) => l.item_id || l.new_item?.name.trim() || l.qty || l.mrp);
-    const bad = filled.findIndex((l) => !(l.new_item ? l.new_item.name.trim() : l.item_id)
+    const newPackMissing = (l: Line) => !!l.new_item && !(l.new_item.unit && splitPack(l.new_item.content).count && splitPack(l.new_item.content).unit);
+    const bad = filled.findIndex((l) => !(l.new_item ? l.new_item.name.trim() : l.item_id) || newPackMissing(l)
       || !l.mrp || !l.expiry || !(Number(l.qty) > 0) || l.cost_per_box === '');
-    if (bad >= 0) return setError(new Error(`Line ${lines.indexOf(filled[bad]) + 1}: choose item (or name the new item), MRP, expiry, quantity and cost per unit`));
+    if (bad >= 0) return setError(new Error(`Line ${lines.indexOf(filled[bad]) + 1}: choose item (or name the new item with its packaging and item pack), MRP, expiry, quantity and cost per unit`));
     if (!done && filled.length === 0) return setError(new Error('Add the lines to send'));
     const body = { lines: filled.map((l) => ({ ...(l.new_item ? { new_item: l.new_item } : { item_id: Number(l.item_id) }), mrp: Number(l.mrp),
       expiry: l.expiry, qty: Number(l.qty), cost_per_box: Number(l.cost_per_box) })) };
@@ -137,7 +139,7 @@ export function Receive() {
           <div className="table-wrap" style={{ marginTop: 14 }}>
             <table className="grid">
               <thead><tr>
-                <th>#</th><th>Item</th><th>Pack</th><th className="n">MRP</th><th>Expiry (month)</th><th className="n">Qty</th>
+                <th>#</th><th>Item</th><th>Packaging</th><th>Item pack</th><th className="n">MRP</th><th>Expiry (month)</th><th className="n">Qty</th>
                 <th className="n">Cost / unit *</th><th />
               </tr></thead>
               <tbody>
@@ -161,11 +163,12 @@ export function Receive() {
                           </select>
                         )}
                       </td>
-                      <td>{l.new_item ? (
-                        // Only what the pack holds, e.g. "60 PAK" (rule 18) — the unit itself isn't asked for.
-                        <input value={l.new_item.content} placeholder="e.g. 60 PAK" title="What one pack contains" style={{ width: 110 }}
-                          onChange={(e) => setLine(n, { new_item: { ...l.new_item!, content: e.target.value.toUpperCase() } })} />
-                      ) : item ? pack(item) : ''}</td>
+                      <td>{l.new_item
+                        ? <PackagingSelect value={l.new_item.unit} units={units} onChange={(v) => setLine(n, { new_item: { ...l.new_item!, unit: v } })} />
+                        : packaging(item)}</td>
+                      <td>{l.new_item
+                        ? <ItemPackInput value={l.new_item.content} units={units} onChange={(v) => setLine(n, { new_item: { ...l.new_item!, content: v } })} />
+                        : pack(item)}</td>
                       <td className="n">
                         <NumberInput decimals={2} value={l.mrp} onChange={(v) => setLine(n, { mrp: v })} />
                         {item && l.mrp && !item.skus.some((s: any) => s.mrp === Number(l.mrp)) && <div><span className="tag warn">new MRP</span></div>}

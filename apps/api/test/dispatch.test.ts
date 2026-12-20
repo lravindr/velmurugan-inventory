@@ -278,6 +278,7 @@ describe('closing a load', () => {
     assert.equal(v.vehicle_no, 'TN29AB1234');
     assert.equal(v.driver_name, 'Murugan');
     assert.equal(v.lines.length, 2);
+    assert.deepEqual([v.lines[0].packaging, v.lines[0].pack], ['BOX', '12 JAR'], 'both units are kept on the invoice (rule 18)');
     assert.equal(v.lines.find((x: any) => x.qty === 4).barcodes, f.barcode);
     assert.equal((await detail(l)).status, 'CLOSED');
     assert.equal((await t.get('/integrity', t.adminToken)).body.length, 0);

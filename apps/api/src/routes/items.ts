@@ -106,6 +106,18 @@ export async function itemRoutes(app: FastifyInstance) {
       [q.manufacturer_id ?? null, q.q || null, q.include_inactive ?? false, showRates, q.item_group || null, q.ungrouped ?? false]);
   });
 
+  // The choices for an item's two units on Receive and Items (rule 18): the ones in use, most used first, then common ones.
+  app.get('/item-units', async (req) => {
+    requireCap(req, 'items.view');
+    const used = async (expr: string) => (await rows<{ u: string }>(pool, `
+      SELECT u FROM (SELECT upper(trim(${expr})) AS u FROM item) x WHERE u <> '' GROUP BY u ORDER BY count(*) DESC, u`)).map((r) => r.u);
+    const merge = (a: string[], b: string[]) => [...new Set([...a, ...b])];
+    return {
+      packaging: merge(await used('unit'), ['BOX', 'CASE', 'BAG', 'BUNDLE', 'TRAY']),
+      pack: merge(await used(`regexp_replace(content, '^[0-9.]+\\s*', '')`), ['PAK', 'PCS', 'JAR', 'CAN', 'BOT', 'BAG', 'KG', 'G', 'L', 'ML']),
+    };
+  });
+
   // Groups bundle related items (e.g. 4KIDS › Double Egg) so screens can offer them as one choice.
   app.get('/item-groups', async (req) => {
     requireCap(req, 'items.view');

@@ -94,7 +94,7 @@ export async function returnRoutes(app: FastifyInstance) {
        WHERE cn.id = $1 AND ($2::int IS NULL OR cn.recorded_by = $2)`, [id, ownReturns(req)]);
     if (!cn) throw notFound('Return');
     const lines = await rows(pool, `
-      SELECT rl.id, rl.sku_id, rl.qty, rl.received_qty, rl.rate, il.manufacturer, il.item_name, il.pack, il.mrp,
+      SELECT rl.id, rl.sku_id, rl.qty, rl.received_qty, rl.rate, il.manufacturer, il.item_name, il.packaging, il.pack, il.mrp,
              il.qty AS invoiced_qty,
              coalesce((SELECT json_agg(json_build_object('batch_id', rr.batch_id, 'barcode', b.barcode, 'condition', rr.condition, 'qty', rr.qty)
                                        ORDER BY rr.id)

@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { api, fmtDate, money, num, useLoad, pack } from '../api';
+import { api, fmtDate, money, num, useLoad, pack, packaging } from '../api';
 import { Loading, useCan } from '../components';
 import { RecordReturn } from './Returns';
 
@@ -65,11 +65,11 @@ export function DeliveryNote() {
           <div>Vehicle {load.vehicle_no} · Driver {load.driver_name}</div></>} />
         <h3 style={{ margin: '8px 0 4px' }}>Barcodes to load</h3>
         <table className="print-table">
-          <thead><tr><th>Item</th><th>Pack</th><th className="n">MRP</th><th className="n">Qty</th><th>Barcodes (qty · expiry)</th></tr></thead>
+          <thead><tr><th>Item</th><th>Packaging</th><th>Item pack</th><th className="n">MRP</th><th className="n">Qty</th><th>Barcodes (qty · expiry)</th></tr></thead>
           <tbody>
             {items.map((x: any) => (
               <tr key={x.sku_id}>
-                <td>{x.manufacturer} · {x.item}</td><td>{pack(x)}</td><td className="n">{num(x.mrp)}</td>
+                <td>{x.manufacturer} · {x.item}</td><td>{packaging(x)}</td><td>{pack(x)}</td><td className="n">{num(x.mrp)}</td>
                 <td className="n"><b>{num(x.planned)}</b>{x.scanned > 0 && x.scanned < x.planned && <div className="muted">{num(x.scanned)} loaded</div>}</td>
                 <td>
                   {x.loaded.map((b: any) => <div key={`l${b.barcode}${b.swapped_from}`}>✓ <b>{b.barcode}</b> × {num(b.qty)} · {b.expiry}
@@ -86,12 +86,12 @@ export function DeliveryNote() {
         </table>
         <h3 style={{ margin: '14px 0 4px' }}>By store</h3>
         <table className="print-table">
-          <thead><tr><th>#</th><th>Store / Item</th><th>Pack</th><th className="n">MRP</th><th className="n">Qty</th><th className="n">Loaded</th></tr></thead>
+          <thead><tr><th>#</th><th>Store / Item</th><th>Packaging</th><th>Item pack</th><th className="n">MRP</th><th className="n">Qty</th><th className="n">Loaded</th></tr></thead>
           <tbody>
             {[...stores.values()].map((ls, i) => [
               <tr key={`s${i}`} className="store-row"><td>{i + 1}</td><td colSpan={5}><b>{ls[0].store}</b> · {ls[0].area} · {[...new Set(ls.map((l) => l.order_no))].join(', ')}</td></tr>,
               ...ls.map((l) => (
-                <tr key={l.id}><td /><td>{l.manufacturer} · {l.item}</td><td>{pack(l)}</td><td className="n">{num(l.mrp)}</td>
+                <tr key={l.id}><td /><td>{l.manufacturer} · {l.item}</td><td>{packaging(l)}</td><td>{pack(l)}</td><td className="n">{num(l.mrp)}</td>
                   <td className="n"><b>{num(l.planned_qty)}</b></td><td className="n">{load.status === 'OPEN' && l.scanned_qty === 0 ? '☐' : num(l.scanned_qty)}</td></tr>
               )),
             ])}
@@ -143,10 +143,10 @@ export function InvoicePrint() {
           <div className="muted">Orders: {v.orders.map((o: any) => `${o.order_no} (${o.rep})`).join(', ')}</div>
         </div>
         <table className="print-table">
-          <thead><tr><th>#</th><th>Company</th><th>Item</th><th>Pack</th><th className="n">MRP</th><th className="n">Qty</th><th className="n">Rate ₹</th><th className="n">Amount ₹</th></tr></thead>
+          <thead><tr><th>#</th><th>Company</th><th>Item</th><th>Packaging</th><th>Item pack</th><th className="n">MRP</th><th className="n">Qty</th><th className="n">Rate ₹</th><th className="n">Amount ₹</th></tr></thead>
           <tbody>
             {v.lines.map((l: any, i: number) => (
-              <tr key={l.id}><td>{i + 1}</td><td>{l.manufacturer}</td><td>{l.item_name}</td><td>{l.pack}</td><td className="n">{num(l.mrp)}</td>
+              <tr key={l.id}><td>{i + 1}</td><td>{l.manufacturer}</td><td>{l.item_name}</td><td>{l.packaging}</td><td>{l.pack}</td><td className="n">{num(l.mrp)}</td>
                 <td className="n">{num(l.qty)}</td><td className="n">{money(l.rate)}</td><td className="n">{money(l.amount)}</td></tr>
             ))}
           </tbody>
@@ -186,10 +186,10 @@ export function CreditNotePrint() {
           {cn.note && <div className="muted">Note: {cn.note}</div>}
         </div>
         <table className="print-table">
-          <thead><tr><th>#</th><th>Company</th><th>Item</th><th>Pack</th><th className="n">MRP</th><th className="n">Qty</th><th className="n">Rate ₹</th><th className="n">Amount ₹</th></tr></thead>
+          <thead><tr><th>#</th><th>Company</th><th>Item</th><th>Packaging</th><th>Item pack</th><th className="n">MRP</th><th className="n">Qty</th><th className="n">Rate ₹</th><th className="n">Amount ₹</th></tr></thead>
           <tbody>
             {lines.map((l: any, i: number) => (
-              <tr key={l.id}><td>{i + 1}</td><td>{l.manufacturer}</td><td>{l.item_name}</td><td>{l.pack}</td><td className="n">{num(l.mrp)}</td>
+              <tr key={l.id}><td>{i + 1}</td><td>{l.manufacturer}</td><td>{l.item_name}</td><td>{l.packaging}</td><td>{l.pack}</td><td className="n">{num(l.mrp)}</td>
                 <td className="n">{num(l.received_qty)}</td><td className="n">{money(l.rate)}</td><td className="n">{money(l.received_qty * l.rate)}</td></tr>
             ))}
           </tbody>

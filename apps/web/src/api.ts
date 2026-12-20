@@ -74,5 +74,9 @@ export const todayIso = () => {
   return d.toISOString().slice(0, 10);
 };
 
-/** How an item's pack is shown: what it contains, e.g. "60 PAK" (the unit, e.g. BOX, isn't shown — rule 18). */
-export const pack = (x: { unit?: string | null; content?: string | null } | null | undefined) => (x ? (x.content || x.unit || '') : '');
+/** An item's two units (rule 18): the packaging, e.g. BOX, and the item pack inside it, e.g. 60 PAK. */
+type Units = { unit?: string | null; content?: string | null; packaging?: string | null; pack?: string | null } | null | undefined;
+export const packaging = (x: Units) => (x ? (x.packaging ?? x.unit ?? '') : '');
+export const pack = (x: Units) => (x ? (x.pack ?? x.content ?? '') : '');
+/** Both on one line where there's no room for two columns (labels, phone lists): "BOX · 60 PAK". */
+export const packLine = (x: Units) => [packaging(x), pack(x)].filter(Boolean).join(' · ');
