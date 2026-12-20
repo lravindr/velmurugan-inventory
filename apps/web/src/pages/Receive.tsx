@@ -15,7 +15,8 @@ const EXPIRY_MONTHS = (() => {
     return { value: d.toISOString().slice(0, 7), label: d.toLocaleString('en-IN', { month: 'short', year: 'numeric', timeZone: 'UTC' }) };
   });
 })();
-const blankItem = (): NewItem => ({ name: '', unit: 'BOX', content: '', item_group: '' });
+// A new item starts as BOX of … PAK: only the name and the count need typing.
+const blankItem = (): NewItem => ({ name: '', unit: 'BOX', content: 'PAK', item_group: '' });
 
 export function Receive() {
   const can = useCan();
@@ -54,7 +55,12 @@ export function Receive() {
   const waiting = useLoad(() => api('/receipt-requests'), []);
   const itemById = useMemo(() => new Map((items ?? []).map((i: any) => [String(i.id), i])), [items]);
 
-  const setLine = (n: number, patch: Partial<Line>) => setLines((ls) => ls.map((l, i) => (i === n ? { ...l, ...patch } : l)));
+  // Filling in the last line opens an empty one below it, so there's no "add line" button.
+  const started = (l: Line) => !!(l.item_id || l.new_item?.name.trim() || l.mrp || l.qty || l.expiry);
+  const setLine = (n: number, patch: Partial<Line>) => setLines((ls) => {
+    const next = ls.map((l, i) => (i === n ? { ...l, ...patch } : l));
+    return started(next[next.length - 1]) ? [...next, isNewMfr ? { ...blankLine(), new_item: blankItem() } : blankLine()] : next;
+  });
   const totalBoxes = lines.reduce((s, l) => s + (Number(l.qty) || 0), 0);
 
   // Sends the lines on screen as one part of the truck; with `done`, it also closes the truck (R11e).
@@ -176,7 +182,7 @@ export function Receive() {
                         {EXPIRY_MONTHS.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
                       </select></td>
                       <td className="n"><NumberInput value={l.qty} onChange={(v) => setLine(n, { qty: v })} /></td>
-                      <td>{lines.length > 1 && <button className="small danger" onClick={() => setLines((ls) => ls.filter((_, i) => i !== n))}>Remove</button>}</td>
+                      <td>{lines.length > 1 && (n < lines.length - 1 || started(l)) && <button className="small danger" onClick={() => setLines((ls) => ls.filter((_, i) => i !== n))}>Remove</button>}</td>
                     </tr>
                   );
                 })}
@@ -198,13 +204,11 @@ export function Receive() {
           </div>
         )}
         <p className="muted" style={{ marginBottom: 0 }}>
-          Each send puts the units in stock, labelled with their batch barcode — print the labels straight away.
-          <b>+</b> beside an item starts a new item; <b>+</b> below adds a line. Keep unloading and send more;
+          Each send puts the units in stock, labelled with their batch barcode — print the labels straight away.{' '}
+          <b>+</b> beside an item starts a new item; a new line appears as you fill in the last one. Keep unloading and send more;
           click <b>Truck done</b> when the truck is empty. All parts go on the truck's one receipt.
           {!can('items.manage') && ' Reps can order them once a Super Admin approves the prices. New items get their group from an Admin later.'}</p>
         <div className="toolbar" style={{ marginTop: 10 }}>
-          <button type="button" className="plus" disabled={!manufacturerId} title="Add a line" aria-label="Add a line"
-            onClick={() => setLines((ls) => [...ls, isNewMfr ? { ...blankLine(), new_item: blankItem() } : blankLine()])}>+</button>
           <span className="grow" />
           <span>Total qty: <b>{totalBoxes}</b></span>
           {(!mfrChosen || !vehicle) && <span className="muted">Enter the {!mfrChosen ? 'manufacturer' : 'vehicle number'} to start</span>}
