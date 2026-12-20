@@ -214,9 +214,11 @@ function OrderEditor({ order, onClose, onSaved }: { order: any; onClose: () => v
       if (!list.some((x) => x.sku_id === l.sku_id)) list.push({ sku_id: l.sku_id, manufacturer: l.manufacturer, item: l.item, mrp: l.mrp, unit: l.unit, content: l.content, rate: l.rate, available_qty: 0 });
     }
     const term = itemQ.trim().toLowerCase();
-    // Items already chosen always stay listed; others appear only once a company is picked, then group → search narrow it.
-    return list.filter((x) => Number(qty[x.sku_id]) > 0 || (!!mfr && x.manufacturer === mfr && (!group || x.item_group === group)
-      && (!term || `${x.manufacturer} ${x.item} ${x.item_group ?? ''}`.toLowerCase().includes(term))));
+    // Every item is listed, the order's own items first; company → group → search only narrow the rest.
+    const picked = (x: any) => Number(qty[x.sku_id]) > 0;
+    return list.filter((x) => picked(x) || ((!mfr || x.manufacturer === mfr) && (!group || x.item_group === group)
+      && (!term || `${x.manufacturer} ${x.item} ${x.item_group ?? ''}`.toLowerCase().includes(term))))
+      .sort((a, b) => Number(picked(b)) - Number(picked(a)));
   }, [catalogue.data, itemQ, qty, order.lines, mfr, group]);
   const companies = useMemo(() => [...new Set<string>((catalogue.data ?? []).map((x: any) => x.manufacturer))].sort(), [catalogue.data]);
   const groups = useMemo(() => (!mfr ? [] : [...new Set<string>((catalogue.data ?? [])
@@ -307,24 +309,21 @@ function OrderEditor({ order, onClose, onSaved }: { order: any; onClose: () => v
           <p className="muted" style={{ marginTop: 0 }}>Each quantity is reserved as soon as you enter it (leave the box or press Enter); 0 removes the item.</p>
           <div className="toolbar">
             <select value={mfr} onChange={(e) => { setMfr(e.target.value); setGroup(''); setItemQ(''); }}>
-              <option value="">Choose company…</option>
+              <option value="">All companies</option>
               {companies.map((m) => <option key={m} value={m}>{m}</option>)}
             </select>
             {groups.length > 0 && <select value={group} onChange={(e) => setGroup(e.target.value)}>
               <option value="">All groups</option>
               {groups.map((g) => <option key={g} value={g}>{g}</option>)}
             </select>}
-            {mfr && <input placeholder={`Search ${mfr} items`} value={itemQ} onChange={(e) => setItemQ(e.target.value)} style={{ width: phone ? undefined : 320 }} />}
+            <input placeholder={mfr ? `Search ${mfr} items` : 'Search items'} value={itemQ} onChange={(e) => setItemQ(e.target.value)} style={{ width: phone ? undefined : 320 }} />
           </div>
-          {!mfr && catalogue.data && catalogue.data.length > 0 && (
-            <p className="muted">{chosen.length > 0 ? 'Your chosen items are below. ' : ''}Choose a company to see its items.</p>
-          )}
           <Loading loading={catalogue.loading && !catalogue.data} error={catalogue.error} />
-          {catalogue.data && items.length === 0 && (mfr || catalogue.data.length === 0) && (
+          {catalogue.data && items.length === 0 && (
             <div className="error">
               {catalogue.data.length === 0
                 ? 'No items can be ordered yet: only items with rates set and stock available are listed. Stock appears here once a receipt is approved.'
-                : itemQ ? `No ${mfr} items match "${itemQ}".` : `${mfr} has nothing in stock to order.`}
+                : itemQ ? `No ${mfr ? mfr + ' ' : ''}items match "${itemQ}".` : `${mfr} has nothing in stock to order.`}
             </div>
           )}
           {items.length === 0 ? null : phone ? (
