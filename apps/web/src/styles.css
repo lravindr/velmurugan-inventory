@@ -151,6 +151,12 @@ table.grid tr.inactive td { color: #999; }
 .label .m.one { display: block; overflow: hidden; text-overflow: ellipsis; }
 .label .m span.pack { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .label svg { width: 100%; height: auto; max-height: 17mm; flex: 1; min-height: 0; }
+/* Two across (TVS 2-up roll): rows of two 50 × 25 mm labels, 2 mm apart. */
+.labels.two { flex-direction: column; gap: 3mm; }
+.label-row { display: flex; gap: 2mm; width: 102mm; }
+.label-row .label { height: 25mm; padding: 1.2mm 2mm; }
+.label-row .label svg { max-height: 13mm; }
+.label.blank { border-color: transparent; }
 /* A4 documents: invoices and load sheets */
 .print-page { background: #fff; max-width: 210mm; margin: 0 auto; padding: 12mm; color: #000; font-size: 12px; }
 .print-head { display: flex; justify-content: space-between; gap: 16px; border-bottom: 2px solid #000; padding-bottom: 8px; margin-bottom: 10px; }
