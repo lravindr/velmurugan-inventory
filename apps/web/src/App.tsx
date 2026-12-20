@@ -30,8 +30,8 @@ const NAV: { to: string; label: string; cap?: Cap; or?: Cap }[] = [
   { to: '/inventory', label: 'Inventory', cap: 'stock.view' },
   { to: '/receive', label: 'Receive', cap: 'stock.receive' },
   { to: '/rates', label: 'Rate Update', cap: 'rates.view' },
-  { to: '/rate-approvals', label: 'Approvals', cap: 'rates.view' },
   { to: '/stores', label: 'Stores', cap: 'stores.view' },
+  { to: '/rate-approvals', label: 'Approvals', cap: 'rates.view' },
 ];
 
 export function App() {
