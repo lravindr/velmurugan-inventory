@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ApiError, api, fmtDateTime, money, num, qs, useLoad, pack, packaging, packLine } from '../api';
 import { Empty, ErrorBox, Loading, Modal, NumberInput, Section, useAction, useCan, useIsPhone } from '../components';
@@ -186,7 +186,9 @@ export function ShortLines({ error }: { error: unknown }) {
 function OrderEditor({ order, onClose, onSaved }: { order: any; onClose: () => void; onSaved: () => void }) {
   const phone = useIsPhone();
   const isNew = !order.id;
-  const [orderId, setOrderId] = useState<number | null>(order.id ?? null);
+  const [orderId, setOrderIdState] = useState<number | null>(order.id ?? null);
+  const orderIdRef = useRef<number | null>(order.id ?? null);
+  const setOrderId = (id: number) => { orderIdRef.current = id; setOrderIdState(id); };
   const [mfr, setMfr] = useState('');
   const [group, setGroup] = useState('');
   const [storeId, setStoreId] = useState<number | null>(order.store_id ?? null);
@@ -195,6 +197,8 @@ function OrderEditor({ order, onClose, onSaved }: { order: any; onClose: () => v
   const startQty = () => Object.fromEntries((order.lines ?? []).filter((l: any) => l.open_qty > 0).map((l: any) => [l.sku_id, String(l.open_qty)]));
   const [qty, setQty] = useState<Record<number, string>>(startQty);
   const reserved = useRef<Record<number, string>>(startQty());   // what the server holds for this order
+  const qtyRef = useRef(qty);
+  qtyRef.current = qty;
   const [savedAt, setSavedAt] = useState<string>('');
   const save = useAction();
   const stores = useLoad(() => (isNew && storeQ.length >= 2 ? api(`/stores${qs({ q: storeQ })}`) : Promise.resolve([])), [storeQ]);
@@ -228,17 +232,24 @@ function OrderEditor({ order, onClose, onSaved }: { order: any; onClose: () => v
 
   // Sends one item's new quantity at once; the server reserves or releases it (all of the order's lines are sent, the
   // server applies only what changed). Refused → back to what is reserved, with the reason shown.
-  const commit = async (skuId: number, value: string) => {
+  const pending = useRef<Promise<unknown>>(Promise.resolve());
+  const refused = useRef(false);
+  const commit = (skuId: number, value: string) => {
+    pending.current = pending.current.then(() => save1(skuId, value));   // one change at a time, in order
+    return pending.current;
+  };
+  const save1 = async (skuId: number, value: string) => {
     if ((reserved.current[skuId] ?? '') === value) { setQty((q) => ({ ...q, [skuId]: value })); return; }
     const next = { ...reserved.current, [skuId]: value };
     setQty((q) => ({ ...q, [skuId]: value }));
     const ok = await save.run(async () => {
       const body = { lines: Object.entries(next).map(([sku, q]) => ({ sku_id: Number(sku), qty: Number(q) || 0 })) };
-      let id = orderId;
+      let id = orderIdRef.current;
       if (!id) { id = (await api<any>('/orders', { body: { store_id: storeId, ...body } })).id as number; setOrderId(id); }
       else await api(`/orders/${id}/lines`, { method: 'PUT', body });
       return true;
     });
+    refused.current = !ok;
     if (ok) { reserved.current = next; setSavedAt(new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })); }
     else setQty((q) => ({ ...q, [skuId]: reserved.current[skuId] ?? '' }));
     catalogue.reload();
@@ -250,14 +261,22 @@ function OrderEditor({ order, onClose, onSaved }: { order: any; onClose: () => v
     onBlur: () => commit(skuId, qty[skuId] ?? ''),
     onKeyDown: (e: any) => { if (e.key === 'Enter') commit(skuId, qty[skuId] ?? ''); },
   });
-  useEffect(() => () => { if (orderId) onSaved(); }, []);   // eslint-disable-line react-hooks/exhaustive-deps
+  // Closing refreshes the list when this screen created or changed an order (changes are already saved).
+  // Done right after typing: the change is sent as the box is left, so wait for it before closing.
+  const finish = async () => {
+    // Anything typed but not yet sent (e.g. Done clicked straight from the box) is saved first.
+    for (const [sku, q] of Object.entries(qtyRef.current)) if ((reserved.current[Number(sku)] ?? '') !== (q ?? '')) commit(Number(sku), q ?? '');
+    await pending.current;
+    if (refused.current) return;   // a refused change stays on screen with its reason
+    return orderIdRef.current ? onSaved() : onClose();
+  };
 
   return (
-    <Modal wide title={isNew && !orderId ? 'New order' : `${isNew ? 'New order' : order.order_no} · ${store?.store ?? store?.name ?? order.store}`} onClose={onClose}
+    <Modal wide title={isNew && !orderId ? 'New order' : `${isNew ? 'New order' : order.order_no} · ${store?.store ?? store?.name ?? order.store}`} onClose={finish}
       actions={<>
         <span style={{ marginRight: 'auto' }}>{num(chosen.length)} items · {num(chosen.reduce((s, l) => s + l.qty, 0))} units · <b>₹{money(total)}</b>
           {save.busy ? <span className="muted"> · reserving…</span> : savedAt && <span className="muted"> · all reserved ({savedAt})</span>}</span>
-        <button onClick={onClose}>Done</button>
+        <button onClick={finish}>Done</button>
       </>}>
       <ShortLines error={save.error} />
       {isNew && !storeId && (
