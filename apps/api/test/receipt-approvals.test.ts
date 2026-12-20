@@ -21,22 +21,22 @@ after(async () => { await t.close(); });
 
 const newItem = (name: string) => ({ name, unit: 'BOX', content: '12 jar', item_group: 'Double Egg' });
 const receipt = (manufacturerId: number, lines: any[]) =>
-  ({ receipt_date: today(), manufacturer_id: manufacturerId, vehicle_no: 'tn29ab1234', lines: lines.map((l) => ({ cost_per_box: 100, ...l })) });
+  ({ receipt_date: today(), manufacturer_id: manufacturerId, vehicle_no: 'tn29ab1234', lines });
 const count = async (q: string, p: any[]) => Number((await t.sql(q, p))[0].n);
 
 const stockOf = async (skuId: number) => (await t.get('/stock', t.adminToken)).body.find((s: any) => s.sku_id === skuId);
 const rates = { r1: 1500, r2: 1450, r3: 1400 };
 
 describe('goods are labelled at unloading; the Super Admin approves the prices (R11b)', () => {
-  it('boxes get batch and box codes at once, but are reserved for nobody until the Super Admin approves', async () => {
+  it('units are put into stock with the batch barcode at once, but are reserved for nobody until the Super Admin approves', async () => {
     const f = await t.stockedItem(2);   // 2 boxes already approved, rated
-    const r = await t.post('/receipts', wh.token, receipt(f.manufacturerId, [{ item_id: f.itemId, mrp: 150, expiry: month(9), qty: 3, cost_per_box: 1234 }]));
+    const r = await t.post('/receipts', wh.token, receipt(f.manufacturerId, [{ item_id: f.itemId, mrp: 150, expiry: month(9), qty: 3 }]));
     assert.equal(r.status, 200, JSON.stringify(r.body));
     assert.equal(r.body.pending, true);
     assert.ok(r.body.receipt_no, 'the receipt number exists at once');
-    const codes = (await t.sql('SELECT code, approved FROM box WHERE batch_id = $1 ORDER BY seq', [r.body.batches[0].id]));
-    assert.deepEqual(codes.map((x: any) => [x.code, x.approved]), ['01', '02', '03'].map((n) => [`${r.body.batches[0].barcode}-${n}`, false]),
-      'labels can be printed while unloading');
+    const units = (await t.sql('SELECT approved FROM box WHERE batch_id = $1 ORDER BY seq', [r.body.batches[0].id]));
+    assert.deepEqual(units.map((x: any) => x.approved), [false, false, false], 'labels (the batch barcode) can be printed while unloading');
+    const newBarcode = r.body.batches[0].barcode;
     const s = await stockOf(f.skuId);
     assert.deepEqual([s.physical_qty, s.pending_qty], [2, 3], 'the new boxes are in the warehouse but not available');
     const { manufacturerId: other, itemId: fresh } = await t.makeItem();
@@ -50,13 +50,14 @@ describe('goods are labelled at unloading; the Super Admin approves the prices (
     const o = await t.placeOrder(rep.token, storeId, [{ sku_id: f.skuId, qty: 2 }]);
     const load = (await t.post('/loads', del.token, { district_id: districtId, vehicle_no: 'TN1', driver_name: 'D' })).body.id;
     await t.post(`/loads/${load}/orders`, del.token, { order_ids: [o.orderId] });
-    const scan = await t.post(`/loads/${load}/scan`, del.token, { barcode: codes[0].code });
+    const scan = await t.post(`/loads/${load}/scan`, del.token, { barcode: newBarcode });
     assert.equal(scan.status, 409);
     assert.match(scan.body.error, /waiting for the Super Admin/);
 
-    // The Super Admin sees the cost against the last cost, and the current rates; approving releases the boxes.
+    // The Super Admin sees the current rates (no cost, R19); approving releases the units.
     const listed = (await t.get('/receipt-requests', t.adminToken)).body.find((x: any) => x.id === r.body.request_id);
-    assert.deepEqual([listed.payload.lines[0].cost_per_box, listed.payload.lines[0].current.r1].map(Number), [1234, 2000]);
+    assert.equal(Number(listed.payload.lines[0].current.r1), 2000);
+    assert.ok(!('cost_per_box' in listed.payload.lines[0]));
     const ok = await t.post(`/receipt-requests/${r.body.request_id}/approve`, t.adminToken, { lines: [{ index: 0, rates: { r1: 2100, r2: 2050, r3: 2000 } }] });
     assert.equal(ok.status, 200, JSON.stringify(ok.body));
     const after = await stockOf(f.skuId);
@@ -84,11 +85,11 @@ describe('goods are labelled at unloading; the Super Admin approves the prices (
     assert.equal((await t.post(`/receipt-requests/${r.request_id}/withdraw`, wh.token, {})).status, 404);
   });
 
-  it("cost is required on every line, and a Receiving Agent's new item arrives without a group", async () => {
+  it("no cost is asked or kept (R19), and a Receiving Agent's new item arrives without a group", async () => {
     const { manufacturerId, itemId } = await t.makeItem();
-    const noCost = await t.post('/receipts', wh.token, receipt(manufacturerId, [{ item_id: itemId, mrp: 150, expiry: month(6), qty: 4, cost_per_box: undefined }]));
-    assert.equal(noCost.status, 400);
-    assert.match(noCost.body.error, /cost per box/);
+    const r = await t.post('/receipts', wh.token, receipt(manufacturerId, [{ item_id: itemId, mrp: 150, expiry: month(6), qty: 4, cost_per_box: 99 }]));
+    assert.equal(r.status, 200);
+    assert.equal((await t.sql('SELECT cost_per_box FROM batch WHERE id = $1', [r.body.batches[0].id]))[0].cost_per_box, null);
     const name = t.unique('UNGROUPED ');
     assert.equal((await t.post('/receipts', wh.token, receipt(manufacturerId, [{ new_item: newItem(name), mrp: 10, expiry: month(6), qty: 1 }]))).status, 200);
     assert.equal((await t.sql('SELECT item_group FROM item WHERE name = $1', [name]))[0].item_group, '', 'created at once, without a group');
@@ -134,9 +135,9 @@ describe('goods are labelled at unloading; the Super Admin approves the prices (
 
 describe('a truck received in parts (R11e)', () => {
   const truck = async (tok: string, h: any) => (await t.post('/trucks', tok, { receipt_date: today(), vehicle_no: t.unique('TN29TR'), ...h })).body.id as number;
-  const line = (l: any) => ({ cost_per_box: 100, expiry: month(6), ...l });
+  const line = (l: any) => ({ expiry: month(6), ...l });
 
-  it('every part is labelled at once on the truck\'s one receipt; the same item + MRP + expiry + cost joins the batch', async () => {
+  it('every part is labelled at once on the truck\'s one receipt; the same item + MRP + expiry joins the batch', async () => {
     const { manufacturerId, itemId } = await t.makeItem();
     const id = await truck(wh.token, { manufacturer_id: manufacturerId });
     const p1 = (await t.post(`/trucks/${id}/parts`, wh.token, { lines: [line({ item_id: itemId, mrp: 150, qty: 10 })] })).body;

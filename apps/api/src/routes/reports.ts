@@ -6,8 +6,7 @@ import { can, requireCap, type Cap } from '../auth.js';
 /**
  * Fixed reports (R38, design §7). Each returns { columns, rows }; the web page shows the table
  * and exports it to CSV. Access follows the role table: stock reports for staff who see stock,
- * sales/order/dispatch reports for admins, rep reports for reps (their own figures only),
- * cost and margin for admins with cost.view.
+ * sales/order/dispatch reports for admins, rep reports for reps (their own figures only).
  */
 type Col = { key: string; label: string; type?: 'int' | 'money' | 'date' | 'datetime' | 'pct' | 'text' };
 type Params = z.infer<typeof paramsSchema>;
@@ -124,23 +123,6 @@ export const REPORTS: Record<string, Report> = {
          ORDER BY m.name, i.name`, [p.manufacturer_id ?? null]),
     }),
   },
-  'stock-value': {
-    title: 'Stock value at cost', group: 'Stock', cap: 'cost.view', params: ['manufacturer'],
-    note: 'Sellable, unexpired units × purchase cost per unit. Batches without a cost are counted separately.',
-    run: async (p) => ({
-      columns: [...ITEM_COLS, c('boxes', 'Qty', 'int'), c('value', 'Value at cost', 'money'), c('boxes_without_cost', 'Qty without cost', 'int')],
-      rows: await rows(pool, `
-        SELECT m.name AS company, i.item_group, i.name AS item, ${PACK} AS pack, s.mrp, sum(b.sellable_qty)::int AS boxes,
-               coalesce(sum(b.sellable_qty * b.cost_per_box), 0) AS value,
-               coalesce(sum(b.sellable_qty) FILTER (WHERE b.cost_per_box IS NULL), 0)::int AS boxes_without_cost
-          FROM batch b JOIN sku s ON s.id = b.sku_id ${SKU_JOINS}
-         WHERE b.sellable_qty > 0 AND NOT batch_is_expired(b.expiry_month) AND ($1::int IS NULL OR m.id = $1)
-         GROUP BY m.name, i.item_group, i.name, i.unit, i.content, s.mrp
-         ORDER BY m.name, i.name, s.mrp`, [p.manufacturer_id ?? null]),
-    }),
-  },
-
-  // ---------- Orders ----------
   'pending-reservations': {
     title: 'Pending reservations by district → area → store', group: 'Orders', cap: 'orders.manage', params: ['district'],
     run: async (p) => ({
@@ -286,28 +268,6 @@ export const REPORTS: Record<string, Report> = {
          ORDER BY cn.id`, [p.from ?? null, p.to ?? null, p.district_id ?? null]),
     }),
   },
-  margin: {
-    title: 'Margin by item', group: 'Sales', cap: 'cost.view', params: ['period', 'manufacturer'],
-    note: 'Invoiced units in the period, valued at invoice rate and at the cost of the batch each unit came from. Units from batches without a cost are left out of the margin.',
-    run: async (p) => ({
-      columns: [...ITEM_COLS.filter((x) => x.key !== 'item_group'), c('boxes', 'Qty sold', 'int'), c('sales', 'Sales', 'money'),
-        c('cost', 'Cost', 'money'), c('margin', 'Margin', 'money'), c('margin_pct', 'Margin %', 'pct'), c('boxes_without_cost', 'Qty without cost', 'int')],
-      rows: await rows(pool, `
-        SELECT il.manufacturer AS company, il.item_name AS item, il.packaging, il.pack, il.mrp, sum(x.qty)::int AS boxes, sum(x.qty * il.rate) AS sales,
-               sum(x.qty * b.cost_per_box) AS cost,
-               sum(x.qty * il.rate) FILTER (WHERE b.cost_per_box IS NOT NULL) - coalesce(sum(x.qty * b.cost_per_box), 0) AS margin,
-               round(100 * (sum(x.qty * il.rate) FILTER (WHERE b.cost_per_box IS NOT NULL) - coalesce(sum(x.qty * b.cost_per_box), 0))
-                     / nullif(sum(x.qty * il.rate) FILTER (WHERE b.cost_per_box IS NOT NULL), 0), 1) AS margin_pct,
-               coalesce(sum(x.qty) FILTER (WHERE b.cost_per_box IS NULL), 0)::int AS boxes_without_cost
-          FROM invoice_line_batch x JOIN invoice_line il ON il.id = x.invoice_line_id JOIN invoice v ON v.id = il.invoice_id
-          JOIN store st ON st.id = v.store_id AND st.active JOIN batch b ON b.id = x.batch_id JOIN sku s ON s.id = il.sku_id ${SKU_JOINS}
-         WHERE ${PERIOD('v.invoice_date', 1)} AND ($3::int IS NULL OR m.id = $3)
-         GROUP BY il.manufacturer, il.item_name, il.packaging, il.pack, il.mrp
-         ORDER BY margin DESC NULLS LAST`, [p.from ?? null, p.to ?? null, p.manufacturer_id ?? null]),
-    }),
-  },
-
-  // ---------- Reps ----------
   'rep-orders-by-month': {
     title: 'Rep orders by month', group: 'Reps', cap: 'orders.create', params: ['period', 'rep'],
     note: 'Submitted orders by submission month; cancelled and auto-reduced units are not counted.',

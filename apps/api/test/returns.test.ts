@@ -131,7 +131,7 @@ describe('receiving a return (Warehouse)', () => {
     await t.sql("UPDATE batch SET expiry_month = date_trunc('month', now() - interval '2 months')::date WHERE id = $1", [f.batchId]);
     const r = await receive(id, [{ return_line_id: (await lineOf(id)).id, barcode: f.barcode, condition: 'GOOD', qty: 1 }]);
     assert.equal(r.status, 200, JSON.stringify(r.body));
-    assert.deepEqual(r.body.expired_written_off, [(await t.boxCodes(f.barcode, 'WRITTEN_OFF'))[0]], 'names the box');
+    assert.deepEqual(r.body.expired_written_off, [f.barcode], 'names the batch');
     const [rr] = await t.sql('SELECT condition FROM return_receipt rr JOIN return_line rl ON rl.id = rr.return_line_id WHERE rl.credit_note_id = $1', [id]);
     assert.equal(rr.condition, 'DAMAGED');
   });
@@ -175,22 +175,24 @@ describe('receiving a return (Warehouse)', () => {
   });
 });
 
-describe('returned boxes are scanned one by one (R29a)', () => {
-  it('a box must have gone out on that invoice, and can come back only once', async () => {
+describe('returned units are scanned by the batch barcode, one scan per unit (R29a)', () => {
+  it('the batch must have gone out on that invoice; each unit comes back once; old labels are refused', async () => {
     const one = await invoiced(2);
     const two = await invoiced(2);
     const id = (await record(one.v.id, [{ invoice_line_id: one.line.id, qty: 2 }])).body.id;
     const rl = (await lineOf(id)).id;
-    const [mine] = await t.boxCodes(one.f.barcode, 'OUT');
-    const [theirs] = await t.boxCodes(two.f.barcode, 'OUT');
     const post = (entries: any[]) => t.post(`/credit-notes/${id}/receive`, wh.token, { entries });
-    const wrong = await post([{ return_line_id: rl, barcode: theirs, condition: 'GOOD', qty: 1 }]);
+    const wrong = await post([{ return_line_id: rl, barcode: two.f.barcode, condition: 'GOOD', qty: 1 }]);
     assert.equal(wrong.status, 400);
     assert.match(wrong.body.error, /different item|different invoice/);
-    const twice = await post([{ return_line_id: rl, barcode: mine, condition: 'GOOD', qty: 1 }, { return_line_id: rl, barcode: mine, condition: 'GOOD', qty: 1 }]);
-    assert.equal(twice.status, 409, 'the same box twice in one return');
-    assert.equal((await post([{ return_line_id: rl, barcode: mine, condition: 'GOOD', qty: 1 }])).status, 200);
-    assert.equal((await t.sql('SELECT status FROM box WHERE code = $1', [mine]))[0].status, 'IN_STOCK', 'back on the shelf');
+    const [old] = await t.boxCodes(one.f.barcode, 'OUT');
+    const oldLabel = await post([{ return_line_id: rl, barcode: old, condition: 'GOOD', qty: 1 }]);
+    assert.equal(oldLabel.status, 409);
+    assert.match(oldLabel.body.error, /old label/);
+    const unit = { return_line_id: rl, barcode: one.f.barcode, condition: 'GOOD', qty: 1 };
+    assert.equal((await post([unit, unit])).status, 200, 'two scans, two units');
+    const back = await t.sql("SELECT count(*)::int AS n FROM box WHERE batch_id = $1 AND status = 'IN_STOCK'", [one.f.batchId]);
+    assert.ok(back[0].n >= 2, 'back on the shelf');
   });
 });
 
@@ -225,7 +227,7 @@ describe('archived stores (R41a)', () => {
     assert.equal((await t.get(`/invoices/${v.id}`, tok)).status, 404);
     assert.ok(!(await t.get('/credit-notes', tok)).body.some((c: any) => c.id === id));
     assert.equal((await t.get(`/credit-notes/${id}`, tok)).status, 404);
-    for (const r of ['invoice-register', 'credit-note-register', 'sales', 'rep-commission', 'margin']) {
+    for (const r of ['invoice-register', 'credit-note-register', 'sales', 'rep-commission']) {
       const rows = (await t.get(`/reports/${r}?group_by=store`, tok)).body.rows;
       assert.ok(!JSON.stringify(rows).includes(st.name) && !JSON.stringify(rows).includes(v.invoice_no), r);
     }

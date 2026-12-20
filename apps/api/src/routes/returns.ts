@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { HttpError, audit, financialYear, nextNumber, notFound, one, pool, rows, todayIst, tx } from '../db.js';
 import { requireCap } from '../auth.js';
 import { moveStock } from './stock.js';
+import { refuseOldLabel } from './dispatch.js';
 
 /**
  * Boxes of an invoice line still returnable: invoiced − already returned. A received credit
@@ -134,24 +135,23 @@ export async function returnRoutes(app: FastifyInstance) {
         let batch: any = null;
         let boxId: number | null = null;
         if (e.barcode) {
-          // A returned box is scanned by its own label code (R29a): one entry, one box.
+          // A returned unit is scanned by its batch barcode (R29a): one entry, one unit of a batch that went out on this invoice.
           if (e.qty !== 1) throw new HttpError(400, 'Scan each returned unit on its own');
-          const box = await one(c, `SELECT x.id, x.code, x.status, b.id AS batch_id, b.sku_id, b.barcode, batch_is_expired(b.expiry_month) AS expired,
-                                           (SELECT ll.order_line_id FROM load_scan sc JOIN load_line ll ON ll.id = sc.load_line_id
-                                             WHERE sc.box_id = x.id ORDER BY sc.id DESC LIMIT 1) AS order_line_id
-                                      FROM box x JOIN batch b ON b.id = x.batch_id WHERE x.code = $1 FOR UPDATE OF x`, [e.barcode]);
-          if (!box) {
-            const batchOnly = await one(c, 'SELECT id FROM batch WHERE barcode = $1', [e.barcode]);
-            throw new HttpError(400, batchOnly ? `${e.barcode} is a batch number: scan the unit's own label (like ${e.barcode}-01)`
-              : `Unknown barcode ${e.barcode} — receive it as "no barcode" instead`);
-          }
-          if (box.sku_id !== l.sku_id) throw new HttpError(400, `${box.code} is a different item or MRP from ${l.item_name} (MRP ${l.mrp})`);
-          if (box.status !== 'OUT') throw new HttpError(409, `${box.code} was never delivered or is already back — it can't be returned`);
+          await refuseOldLabel(c, e.barcode);
+          const found = await one(c, `SELECT b.id AS batch_id, b.sku_id, b.barcode, batch_is_expired(b.expiry_month) AS expired
+                                        FROM batch b WHERE b.barcode = $1`, [e.barcode]);
+          if (!found) throw new HttpError(400, `Unknown barcode ${e.barcode} — receive it as "no barcode" instead`);
+          if (found.sku_id !== l.sku_id) throw new HttpError(400, `${found.barcode} is a different item or MRP from ${l.item_name} (MRP ${l.mrp})`);
           const invLine = await one(c, 'SELECT order_line_id FROM invoice_line WHERE id = $1', [l.invoice_line_id]);
-          if (box.order_line_id && box.order_line_id !== invLine.order_line_id) {
-            throw new HttpError(400, `${box.code} went out on a different invoice`);
-          }
-          batch = { id: box.batch_id, sku_id: box.sku_id, barcode: box.code, expired: box.expired };
+          // One of the batch's units delivered on this invoice and not back yet.
+          const box = await one(c, `SELECT x.id, x.code, $3::text AS barcode, x.batch_id, $4::int AS sku_id, $5::boolean AS expired
+                                      FROM box x WHERE x.batch_id = $1 AND x.status = 'OUT'
+                                       AND (SELECT ll.order_line_id FROM load_scan sc JOIN load_line ll ON ll.id = sc.load_line_id
+                                             WHERE sc.box_id = x.id ORDER BY sc.id DESC LIMIT 1) = $2
+                                     ORDER BY x.seq LIMIT 1 FOR UPDATE OF x`,
+            [found.batch_id, invLine.order_line_id, found.barcode, found.sku_id, found.expired]);
+          if (!box) throw new HttpError(409, `No unit of ${found.barcode} went out on this invoice that isn't already back`);
+          batch = { id: box.batch_id, sku_id: box.sku_id, barcode: box.barcode, expired: box.expired };
           boxId = box.id;
         }
         // An expired batch can't go back to sellable stock (design 5.6): those boxes are written off.

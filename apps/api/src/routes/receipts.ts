@@ -17,15 +17,13 @@ const newItem = z.object({
 
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'must be a date');
 
-/** One receipt line: an existing item or a new one, with MRP, expiry, boxes and cost. */
+/** One receipt line: an existing item or a new one, with MRP, expiry and quantity. Cost is not recorded (R19). */
 const lineBody = z.object({
     item_id: z.number().int().optional(),
     new_item: newItem.optional(),
     mrp: z.number().positive().multipleOf(0.01),
     expiry: z.string(),
     qty: z.number().int().positive(),
-    // The Receiving Agent enters the cost of every line (R19).
-    cost_per_box: z.number({ required_error: 'enter the cost per box', invalid_type_error: 'enter the cost per box' }).min(0).multipleOf(0.01),
 }).refine((l) => (l.item_id === undefined) !== (l.new_item === undefined), 'Each line needs an item, or a new item');
 
 const receiptBody = z.object({
@@ -85,7 +83,7 @@ async function postReceipt(c: pg.PoolClient, receivedBy: number, b: ReceiptBody,
         }
       }
     }
-    lines.push({ item_id: itemId!, mrp: l.mrp, expiry: l.expiry, qty: l.qty, cost_per_box: l.cost_per_box ?? null });
+    lines.push({ item_id: itemId!, mrp: l.mrp, expiry: l.expiry, qty: l.qty });
   }
   // The truck's first approved part creates its receipt (and number); later parts add to it.
   const into = truck?.receipt_id ? await one(c, 'SELECT id, receipt_no FROM receipt WHERE id = $1', [truck.receipt_id]) : undefined;
@@ -145,21 +143,19 @@ const REQUEST_SQL = `
     LEFT JOIN receipt rc ON rc.id = rr.receipt_id LEFT JOIN receipt trc ON trc.id = tk.receipt_id`;
 
 /**
- * The lines of an approval request as they went into stock (item, MRP, expiry, boxes, cost) plus — for the Super
- * Admin — the item + MRP's current rates and the last cost paid before, to decide R1/R2/R3.
+ * The lines of an approval request as they went into stock (item, MRP, expiry, quantity) plus — for the Super
+ * Admin — the item + MRP's current rates, to decide R1/R2/R3.
  */
-async function withItemNames(r: any, showCost: boolean, showRates: boolean) {
+async function withItemNames(r: any, showRates: boolean) {
   if (!r.posted) return r;
   const lines = await Promise.all(r.posted.map(async (p: any) => {
     const b = await one(pool, `
-      SELECT b.sku_id, to_char(b.expiry_month, 'YYYY-MM') AS expiry, b.cost_per_box, s.mrp, s.r1, s.r2, s.r3,
-             i.name, i.unit, i.content, i.item_group,
-             (SELECT x.cost_per_box FROM batch x WHERE x.sku_id = b.sku_id AND x.cost_per_box IS NOT NULL AND x.receipt_id <> b.receipt_id
-               ORDER BY x.id DESC LIMIT 1) AS last_cost
+      SELECT b.sku_id, to_char(b.expiry_month, 'YYYY-MM') AS expiry, s.mrp, s.r1, s.r2, s.r3,
+             i.name, i.unit, i.content, i.item_group
         FROM batch b JOIN sku s ON s.id = b.sku_id JOIN item i ON i.id = s.item_id WHERE b.id = $1`, [p.batch_id]);
     return { sku_id: b.sku_id, item: { name: b.name, unit: b.unit, content: b.content, item_group: b.item_group }, mrp: Number(b.mrp),
-             expiry: b.expiry, qty: p.qty, cost_per_box: showCost ? b.cost_per_box : undefined,
-             current: showRates ? { r1: b.r1, r2: b.r2, r3: b.r3, last_cost: b.last_cost } : undefined };
+             expiry: b.expiry, qty: p.qty,
+             current: showRates ? { r1: b.r1, r2: b.r2, r3: b.r3 } : undefined };
   }));
   return { ...r, payload: { ...r.payload, lines } };
 }
@@ -194,14 +190,13 @@ export async function receiptRoutes(app: FastifyInstance) {
     if (!receipt) throw notFound('Receipt');
     const batches = await rows(pool, `
       SELECT b.id, b.barcode, to_char(b.expiry_month, 'MM/YYYY') AS expiry, b.received_qty, b.sellable_qty,
-             CASE WHEN $2 THEN b.cost_per_box END AS cost_per_box,
              s.mrp, s.r1 IS NOT NULL AS rated, i.name AS item, i.unit, i.content, mf.name AS manufacturer,
-             -- Every box's own label code (R29a), and where it is now.
+             -- Every unit and where it is now; all of them are labelled with the batch barcode (R29a).
              coalesce((SELECT json_agg(json_build_object('seq', x.seq, 'code', x.code, 'status', x.status) ORDER BY x.seq)
                          FROM box x WHERE x.batch_id = b.id), '[]') AS boxes
         FROM batch b JOIN sku s ON s.id = b.sku_id JOIN item i ON i.id = s.item_id
         JOIN manufacturer mf ON mf.id = i.manufacturer_id
-       WHERE b.receipt_id = $1 ORDER BY b.id`, [id, can(req, 'cost.view')]);
+       WHERE b.receipt_id = $1 ORDER BY b.id`, [id]);
     // A truck received in parts (R11e): what each approved part put into stock, so its labels print just those boxes.
     // Labels can be printed at once, so every part is listed, waiting or approved.
     const parts = await rows(pool, `SELECT id, status, requested_at, decided_at, posted FROM receipt_request
@@ -224,8 +219,7 @@ export async function receiptRoutes(app: FastifyInstance) {
        WHERE CASE WHEN $1 = 'DECIDED' THEN rr.status <> 'PENDING' ELSE rr.status = $1 END
          AND ($2::int IS NULL OR rr.requested_by = $2)
        ORDER BY CASE WHEN $1 = 'PENDING' THEN rr.requested_at END, rr.decided_at DESC NULLS LAST LIMIT 300`, [q.status, ownOnly(req)]);
-    // The receiver sees the cost they typed; cost elsewhere stays with the admins (R19).
-    return Promise.all(list.map((r) => withItemNames(r, can(req, 'cost.view') || r.requested_by_id === req.user.id, can(req, 'rates.manage'))));
+    return Promise.all(list.map((r) => withItemNames(r, can(req, 'rates.manage'))));
   });
 
   /**

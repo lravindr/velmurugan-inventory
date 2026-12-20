@@ -137,3 +137,22 @@ describe('ledger integrity', () => {
     await assert.rejects(t.sql('UPDATE batch SET sellable_qty = -1 WHERE id = $1', [f.batchId]), /check constraint/);
   });
 });
+
+describe('writing off units with old labels (R29a)', () => {
+  it('the Super Admin scans an old per-unit label and that one unit leaves stock', async () => {
+    const f = await t.stockedItem(3);
+    const [old] = await t.boxCodes(f.barcode);
+    const r = await t.post('/old-labels/write-off', t.adminToken, { code: old });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.batch, f.barcode);
+    assert.equal((await t.sql('SELECT sellable_qty FROM batch WHERE id = $1', [f.batchId]))[0].sellable_qty, 2);
+    assert.equal((await t.sql('SELECT status FROM box WHERE code = $1', [old]))[0].status, 'WRITTEN_OFF');
+    assert.equal((await t.post('/old-labels/write-off', t.adminToken, { code: old })).status, 409, 'once');
+    const current = await t.post('/old-labels/write-off', t.adminToken, { code: f.barcode });
+    assert.equal(current.status, 400, 'a current batch label is not written off here');
+    assert.match(current.body.error, /current batch label/);
+    const wh = await t.makeUser('RECEIVING');
+    assert.equal((await t.post('/old-labels/write-off', wh.token, { code: old })).status, 403, 'Super Admin only');
+    assert.equal((await t.get('/integrity', t.adminToken)).body.length, 0);
+  });
+});

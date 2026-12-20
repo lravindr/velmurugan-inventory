@@ -4,8 +4,8 @@ import { api, fmtDate, num, qs, todayIso, useLoad, pack, packaging } from '../ap
 import { Empty, ErrorBox, ItemPackInput, Loading, NumberInput, PackagingSelect, Section, splitPack, useAction, useAuth, useCan, useItemUnits } from '../components';
 
 interface NewItem { name: string; unit: string; content: string; item_group: string }
-interface Line { item_id: string; new_item: NewItem | null; mrp: string; expiry: string; qty: string; cost_per_box: string }
-const blankLine = (): Line => ({ item_id: '', new_item: null, mrp: '', expiry: '', qty: '', cost_per_box: '' });
+interface Line { item_id: string; new_item: NewItem | null; mrp: string; expiry: string; qty: string }
+const blankLine = (): Line => ({ item_id: '', new_item: null, mrp: '', expiry: '', qty: '' });
 const NEW = 'new';
 // Expiry is picked from this month up to 24 months ahead: food products don't keep longer (R30).
 const EXPIRY_MONTHS = (() => {
@@ -54,11 +54,6 @@ export function Receive() {
   const waiting = useLoad(() => api('/receipt-requests'), []);
   const itemById = useMemo(() => new Map((items ?? []).map((i: any) => [String(i.id), i])), [items]);
 
-  // A new item goes into the first untouched line, or a line of its own.
-  const addNewItem = () => setLines((ls) => {
-    const blank = ls.findIndex((l) => !l.item_id && !l.new_item && !l.mrp && !l.qty);
-    return blank >= 0 ? ls.map((l, i) => (i === blank ? { ...l, new_item: blankItem() } : l)) : [...ls, { ...blankLine(), new_item: blankItem() }];
-  });
   const setLine = (n: number, patch: Partial<Line>) => setLines((ls) => ls.map((l, i) => (i === n ? { ...l, ...patch } : l)));
   const totalBoxes = lines.reduce((s, l) => s + (Number(l.qty) || 0), 0);
 
@@ -67,11 +62,11 @@ export function Receive() {
     const filled = lines.filter((l) => l.item_id || l.new_item?.name.trim() || l.qty || l.mrp);
     const newPackMissing = (l: Line) => !!l.new_item && !(l.new_item.unit && splitPack(l.new_item.content).count && splitPack(l.new_item.content).unit);
     const bad = filled.findIndex((l) => !(l.new_item ? l.new_item.name.trim() : l.item_id) || newPackMissing(l)
-      || !l.mrp || !l.expiry || !(Number(l.qty) > 0) || l.cost_per_box === '');
-    if (bad >= 0) return setError(new Error(`Line ${lines.indexOf(filled[bad]) + 1}: choose item (or name the new item with its packaging and item pack), MRP, expiry, quantity and cost per unit`));
+      || !l.mrp || !l.expiry || !(Number(l.qty) > 0));
+    if (bad >= 0) return setError(new Error(`Line ${lines.indexOf(filled[bad]) + 1}: choose item (or name the new item with its packaging and item pack), MRP, expiry and quantity`));
     if (!done && filled.length === 0) return setError(new Error('Add the lines to send'));
     const body = { lines: filled.map((l) => ({ ...(l.new_item ? { new_item: l.new_item } : { item_id: Number(l.item_id) }), mrp: Number(l.mrp),
-      expiry: l.expiry, qty: Number(l.qty), cost_per_box: Number(l.cost_per_box) })) };
+      expiry: l.expiry, qty: Number(l.qty) })) };
     const result = await run(async () => {
       // The first send creates the truck (vehicle + date); the same vehicle and date again continues it.
       const id = truckId ?? (await api<any>('/trucks', { body: {
@@ -139,8 +134,7 @@ export function Receive() {
           <div className="table-wrap" style={{ marginTop: 14 }}>
             <table className="grid">
               <thead><tr>
-                <th>#</th><th>Item</th><th>Packaging</th><th>Item pack</th><th className="n">MRP</th><th>Expiry (month)</th><th className="n">Qty</th>
-                <th className="n">Cost / unit *</th><th />
+                <th>#</th><th>Item</th><th>Packaging</th><th>Item pack</th><th className="n">MRP</th><th>Expiry (month)</th><th className="n">Qty</th><th />
               </tr></thead>
               <tbody>
                 {lines.map((l, n) => {
@@ -157,10 +151,14 @@ export function Receive() {
                               {!isNewMfr && <button className="small link" onClick={() => setLine(n, { new_item: null, item_id: '' })}>pick existing</button>}</span>
                           </div>
                         ) : (
-                          <select value={l.item_id} style={{ width: 260 }} onChange={(e) => setLine(n, { item_id: e.target.value, mrp: '' })}>
-                            <option value="">Choose item…</option>
-                            {items?.filter((i: any) => i.active).map((i: any) => <option key={i.id} value={i.id}>{i.name}</option>)}
-                          </select>
+                          <span className="row" style={{ gap: 6, flexWrap: 'nowrap' }}>
+                            <select value={l.item_id} style={{ width: 260 }} onChange={(e) => setLine(n, { item_id: e.target.value, mrp: '' })}>
+                              <option value="">Choose item…</option>
+                              {items?.filter((i: any) => i.active).map((i: any) => <option key={i.id} value={i.id}>{i.name}</option>)}
+                            </select>
+                            <button type="button" className="plus" title="New item — not in the list yet" aria-label="New item"
+                              onClick={() => setLine(n, { item_id: '', new_item: blankItem() })}>+</button>
+                          </span>
                         )}
                       </td>
                       <td>{l.new_item
@@ -178,8 +176,6 @@ export function Receive() {
                         {EXPIRY_MONTHS.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
                       </select></td>
                       <td className="n"><NumberInput value={l.qty} onChange={(v) => setLine(n, { qty: v })} /></td>
-                      <td className="n"><NumberInput decimals={2} value={l.cost_per_box}
-                        onChange={(v) => setLine(n, { cost_per_box: v })} placeholder="₹ per unit" /></td>
                       <td>{lines.length > 1 && <button className="small danger" onClick={() => setLines((ls) => ls.filter((_, i) => i !== n))}>Remove</button>}</td>
                     </tr>
                   );
@@ -202,12 +198,13 @@ export function Receive() {
           </div>
         )}
         <p className="muted" style={{ marginBottom: 0 }}>
-          Each send puts the units in stock with their own labels — print them straight away. Keep unloading and send more;
+          Each send puts the units in stock, labelled with their batch barcode — print the labels straight away.
+          <b>+</b> beside an item starts a new item; <b>+</b> below adds a line. Keep unloading and send more;
           click <b>Truck done</b> when the truck is empty. All parts go on the truck's one receipt.
           {!can('items.manage') && ' Reps can order them once a Super Admin approves the prices. New items get their group from an Admin later.'}</p>
         <div className="toolbar" style={{ marginTop: 10 }}>
-          {!isNewMfr && <button className="secondary" disabled={!manufacturerId} onClick={() => setLines((ls) => [...ls, blankLine()])}>+ Add line</button>}
-          <button className="secondary" disabled={!manufacturerId} onClick={addNewItem}>+ New item</button>
+          <button type="button" className="plus" disabled={!manufacturerId} title="Add a line" aria-label="Add a line"
+            onClick={() => setLines((ls) => [...ls, isNewMfr ? { ...blankLine(), new_item: blankItem() } : blankLine()])}>+</button>
           <span className="grow" />
           <span>Total qty: <b>{totalBoxes}</b></span>
           {(!mfrChosen || !vehicle) && <span className="muted">Enter the {!mfrChosen ? 'manufacturer' : 'vehicle number'} to start</span>}

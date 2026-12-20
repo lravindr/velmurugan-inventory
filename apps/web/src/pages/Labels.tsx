@@ -19,7 +19,7 @@ const PRINT_CSS: Record<Paper, string> = {
   a4: `@page { size: A4; margin: 10mm; }`,
 };
 
-/** One label per box (R29), 50 × 30 mm, printed from Chrome on a label roll or A4 sticker sheets. */
+/** One label per unit, all carrying the batch barcode (R29a), 50 × 30 mm, printed from Chrome on a label roll or A4 sticker sheets. */
 export function Labels() {
   const { id } = useParams();
   const { data: r, loading, error } = useLoad(() => api(`/receipts/${id}`), [id]);
@@ -34,7 +34,7 @@ export function Labels() {
   if (!r) return <Loading loading={loading} error={error} />;
 
   const part = r.parts?.find((p: any) => String(p.id) === partId);
-  // One label per box, each with its own code (R29a). A part prints just the boxes it added to each batch.
+  // One label per unit, every one with the batch barcode (R29a). A part prints just the units it added to each batch.
   const inPart = (b: any, box: any) => !part || part.posted.some((x: any) => x.batch_id === b.id
     && box.seq >= (x.first_box ?? 1) && box.seq < (x.first_box ?? 1) + x.qty);
   const labels = r.batches.flatMap((b: any) => {
@@ -78,14 +78,14 @@ export function Labels() {
 function Label({ b }: { b: any }) {
   const ref = useRef<SVGSVGElement>(null);
   useEffect(() => {
-    if (ref.current) JsBarcode(ref.current, b.box.code, { format: 'CODE128', height: 30, fontSize: 13, margin: 0, width: 1.5 });
-  }, [b.box.code]);
+    if (ref.current) JsBarcode(ref.current, b.barcode, { format: 'CODE128', height: 28, fontSize: 13, margin: 0, width: 2 });
+  }, [b.barcode]);
   return (
     <div className="label">
       <div className="t">{b.manufacturer} · {b.item}</div>
-      <div className="m"><span>MRP ₹{num(b.mrp)}</span><span className="pack">{packLine(b)}</span><span>EXP {b.expiry}</span></div>
+      <div className="m"><span>MRP ₹{num(b.mrp)}</span><span>EXP {b.expiry}</span></div>
+      <div className="m"><span className="pack">{packLine(b)}</span></div>
       <svg ref={ref} />
-      <div className="m"><span>Batch <b>{b.barcode}</b></span><span><b>{b.box.seq}</b> of {b.of}</span></div>
     </div>
   );
 }

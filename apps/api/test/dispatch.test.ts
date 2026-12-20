@@ -167,8 +167,8 @@ describe('scanning boxes onto the truck', () => {
     assert.equal(r.status, 200);
     assert.equal(r.body.scanned, 4);
     assert.equal(r.body.planned, 5);
-    assert.equal(r.body.given.reduce((s: number, g: any) => s + g.qty, 0), 1, 'each scan is one box');
-    assert.match(r.body.box, new RegExp(`^${f.barcode}-\\d{2}$`), 'and names it');
+    assert.equal(r.body.given.reduce((s: number, g: any) => s + g.qty, 0), 1, 'each scan is one unit');
+    assert.equal(r.body.box, f.barcode, 'every label of a batch carries the batch barcode (R29a)');
   });
 
   it('refuses more boxes than planned', async () => {
@@ -209,7 +209,7 @@ describe('scanning boxes onto the truck', () => {
     assert.equal((await scan(l, second.body.batches[0].barcode, 2)).status, 200);
   });
 
-  it('one box can be scanned onto only one truck, even when two trucks scan it at the same moment (R29a)', async () => {
+  it('every scan of the batch barcode takes one more unit off the shelf, also when two trucks scan at once (R29a)', async () => {
     const g = await t.stockedItem(4);
     const { storeId, districtId } = await t.makeStore(1, 'SIVAGANGAI');
     const o1 = await t.placeOrder(rep.token, storeId, [{ sku_id: g.skuId, qty: 2 }]);
@@ -218,13 +218,24 @@ describe('scanning boxes onto the truck', () => {
     const l2 = await newLoad(districtId);
     await t.post(`/loads/${l1}/orders`, admin.token, { order_ids: [o1.orderId] });
     await t.post(`/loads/${l2}/orders`, admin.token, { order_ids: [o2.orderId] });
-    const [box] = await t.boxCodes(g.barcode);
-    const both = await Promise.all([l1, l2].map((l) => t.post(`/loads/${l}/scan`, wh.token, { barcode: box })));
-    assert.deepEqual(both.map((r) => r.status).sort(), [200, 409]);
-    const refused = both.find((r) => r.status === 409)!;
-    assert.match(refused.body.error, /already scanned onto a truck/);
-    assert.equal((await t.post(`/loads/${l1}/scan`, wh.token, { barcode: box })).status, 409, 'and not twice on the same truck');
-    assert.equal((await t.post(`/loads/${l1}/scan`, wh.token, { barcode: g.barcode })).status, 400, 'a bare batch number is not a box');
+    const all = await Promise.all([l1, l2, l1, l2].map((l) => t.post(`/loads/${l}/scan`, wh.token, { barcode: g.barcode })));
+    assert.deepEqual(all.map((r) => r.status), [200, 200, 200, 200]);
+    const units = await t.sql("SELECT count(*)::int AS n FROM box WHERE batch_id = $1 AND status = 'ON_TRUCK'", [g.batchId]);
+    assert.equal(units[0].n, 4, 'four different units are on the trucks');
+    // Every read counts: a fifth scan finds nothing planned and nothing on the shelf.
+    assert.equal((await t.post(`/loads/${l1}/scan`, wh.token, { barcode: g.barcode })).status, 400);
+  });
+
+  it('refuses an old per-unit label (e.g. 1000123-07): those units are written off by the Super Admin', async () => {
+    const g = await t.stockedItem(2);
+    const { storeId, districtId } = await t.makeStore(1, 'THENI');
+    const o = await t.placeOrder(rep.token, storeId, [{ sku_id: g.skuId, qty: 1 }]);
+    const l = await newLoad(districtId);
+    await t.post(`/loads/${l}/orders`, admin.token, { order_ids: [o.orderId] });
+    const [old] = await t.boxCodes(g.barcode);
+    const r = await t.post(`/loads/${l}/scan`, wh.token, { barcode: old });
+    assert.equal(r.status, 409);
+    assert.match(r.body.error, /old label/);
   });
 
   it('can undo a mis-scan', async () => {

@@ -95,12 +95,12 @@ describe('receiving stock', () => {
   it('stores vehicle in capitals and optional supplier invoice details', async () => {
     const r = await t.post('/receipts', t.adminToken, {
       receipt_date: today(), manufacturer_id: mfr, vehicle_no: 'tn07w5177', supplier_invoice_no: 'INV-88', supplier_invoice_date: today(),
-      lines: [{ item_id: item, mrp: 150, expiry: month(6), qty: 3, cost_per_box: 1200.5 }],
+      lines: [{ item_id: item, mrp: 150, expiry: month(6), qty: 3 }],
     });
     const d = await t.get(`/receipts/${r.body.id}`, t.adminToken);
     assert.equal(d.body.vehicle_no, 'TN07W5177');
     assert.equal(d.body.supplier_invoice_no, 'INV-88');
-    assert.equal(d.body.batches[0].cost_per_box, 1200.5);
+    assert.ok(!('cost_per_box' in d.body.batches[0]), 'no cost (R19)');
     assert.equal(d.body.batches[0].expiry, month(6).split('-').reverse().join('/'));
   });
 

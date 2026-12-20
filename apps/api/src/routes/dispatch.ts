@@ -66,6 +66,16 @@ async function oldestFirst(db: pg.PoolClient | pg.Pool, skuId: number, need: num
   return out;
 }
 
+/**
+ * Labels printed before Dec 2026 carried a per-unit code (1000123-07). They are no longer used for loading or returns:
+ * the Super Admin writes those units off by scanning them (Dashboard › Write off old stock).
+ */
+export async function refuseOldLabel(c: pg.PoolClient, code: string) {
+  if (await one(c, 'SELECT 1 FROM box WHERE code = $1', [code])) {
+    throw new HttpError(409, `${code} is an old label: give the unit to the Super Admin to write off (Dashboard › Write off old stock)`);
+  }
+}
+
 export async function dispatchRoutes(app: FastifyInstance) {
   // Which districts have reserved orders waiting, to decide where trucks go today (R4a).
   app.get('/dispatch/overview', async (req) => {
@@ -274,39 +284,41 @@ export async function dispatchRoutes(app: FastifyInstance) {
     requireCap(req, 'dispatch.scan');
     const id = Number((req.params as any).id);
     await ownLoad(req, id);
-    // One scan is one box (R29a): its own label code, e.g. 1000123-07. A box can be on only one truck, once.
+    // One scan is one unit (R29a): every label of a batch carries the batch barcode, e.g. 1000123, so each read counts
+    // one more unit of that batch onto the truck.
     const b = z.object({ barcode: z.string().trim().min(1) }).parse(req.body);
     return tx(async (c) => {
       await lockOpenLoad(c, id);
-      const box = await one(c, `SELECT x.id, x.code, x.status, x.approved, b.id AS batch_id, b.barcode, b.sku_id, b.sellable_qty,
-                                       batch_is_expired(b.expiry_month) AS expired, i.name AS item, k.mrp
-                                  FROM box x JOIN batch b ON b.id = x.batch_id JOIN sku k ON k.id = b.sku_id JOIN item i ON i.id = k.item_id
-                                 WHERE x.code = $1 FOR UPDATE OF x, b`, [b.barcode]);
-      if (!box) {
-        const batchOnly = await one(c, 'SELECT id FROM batch WHERE barcode = $1', [b.barcode]);
-        throw new HttpError(batchOnly ? 400 : 404, batchOnly
-          ? `${b.barcode} is a batch number: scan the unit's own label (like ${b.barcode}-01)` : `Unknown barcode ${b.barcode}`);
-      }
-      if (box.status === 'ON_TRUCK') throw new HttpError(409, `${box.code} is already scanned onto a truck`);
-      if (box.status !== 'IN_STOCK') throw new HttpError(409, `${box.code} is not in the warehouse (${box.status === 'OUT' ? 'already delivered' : 'written off'})`);
-      if (box.expired) throw new HttpError(400, `${box.code} has expired — do not load it`);
-      if (!box.approved) throw new HttpError(409, `${box.code} is waiting for the Super Admin's approval — it can't go out yet`);
-      const lines = (await loadLines(c, id)).filter((l) => l.sku_id === box.sku_id);
-      if (lines.length === 0) throw new HttpError(400, `${box.item} (MRP ${box.mrp}) is not on this load`);
+      await refuseOldLabel(c, b.barcode);
+      const batch = await one(c, `SELECT b.id AS batch_id, b.barcode, b.sku_id, batch_is_expired(b.expiry_month) AS expired, i.name AS item, k.mrp
+                                    FROM batch b JOIN sku k ON k.id = b.sku_id JOIN item i ON i.id = k.item_id
+                                   WHERE b.barcode = $1 FOR UPDATE OF b`, [b.barcode]);
+      if (!batch) throw new HttpError(404, `Unknown barcode ${b.barcode}`);
+      if (batch.expired) throw new HttpError(400, `${batch.barcode} has expired — do not load it`);
+      const lines = (await loadLines(c, id)).filter((l) => l.sku_id === batch.sku_id);
+      if (lines.length === 0) throw new HttpError(400, `${batch.item} (MRP ${batch.mrp}) is not on this load`);
       const remaining = lines.reduce((s, l) => s + l.planned_qty - l.scanned_qty, 0);
-      if (remaining === 0) throw new HttpError(400, `All ${box.item} (MRP ${box.mrp}) for this load is already scanned`);
+      if (remaining === 0) throw new HttpError(400, `All ${batch.item} (MRP ${batch.mrp}) for this load is already scanned`);
 
-      // A box other than the Delivery Note's oldest-first suggestion is allowed — it's the same item + MRP, checked
+      // The unit this scan takes off the shelf: any of the batch's units still in the warehouse and approved.
+      const unit = await one(c, `SELECT x.id, x.code FROM box x WHERE x.batch_id = $1 AND x.status = 'IN_STOCK' AND x.approved
+                                 ORDER BY x.seq LIMIT 1 FOR UPDATE`, [batch.batch_id]);
+      if (!unit) {
+        const waiting = await one(c, "SELECT 1 FROM box WHERE batch_id = $1 AND status = 'IN_STOCK' AND NOT approved LIMIT 1", [batch.batch_id]);
+        throw new HttpError(409, waiting ? `${batch.barcode} is waiting for the Super Admin's approval — it can't go out yet`
+          : `No units of ${batch.barcode} are left in the warehouse — all are on trucks, delivered or written off`);
+      }
+      // A batch other than the Delivery Note's oldest-first suggestion is allowed — it's the same item + MRP, checked
       // above — and recorded as a swap for the batch it replaced (R36a).
-      const suggested = await oldestFirst(c, box.sku_id, remaining);
-      const swappedFrom = suggested.length > 0 && !suggested.some((x) => x.batch_id === box.batch_id) ? suggested[0] : null;
+      const suggested = await oldestFirst(c, batch.sku_id, remaining);
+      const swappedFrom = suggested.length > 0 && !suggested.some((x) => x.batch_id === batch.batch_id) ? suggested[0] : null;
 
       const l = lines.find((x) => x.planned_qty > x.scanned_qty)!;
       await c.query(`INSERT INTO load_scan (load_line_id, batch_id, qty, scanned_by, swapped_from_batch_id, box_id)
-                     VALUES ($1, $2, 1, $3, $4, $5)`, [l.id, box.batch_id, req.user.id, swappedFrom?.batch_id ?? null, box.id]);
-      await c.query("UPDATE box SET status = 'ON_TRUCK' WHERE id = $1", [box.id]);
+                     VALUES ($1, $2, 1, $3, $4, $5)`, [l.id, batch.batch_id, req.user.id, swappedFrom?.batch_id ?? null, unit.id]);
+      await c.query("UPDATE box SET status = 'ON_TRUCK' WHERE id = $1", [unit.id]);
       const planned = lines.reduce((s, x) => s + x.planned_qty, 0);
-      return { item: box.item, mrp: box.mrp, box: box.code, given: [{ store: l.store, qty: 1 }], scanned: planned - remaining + 1, planned,
+      return { item: batch.item, mrp: batch.mrp, box: batch.barcode, given: [{ store: l.store, qty: 1 }], scanned: planned - remaining + 1, planned,
                swapped_for: swappedFrom ? swappedFrom.barcode : null };
     });
   });

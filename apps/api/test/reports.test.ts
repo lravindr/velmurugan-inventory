@@ -20,7 +20,6 @@ before(async () => {
   admin = await t.makeUser('ADMIN');
   del = await t.makeUser('DELIVERY');
   f = await t.stockedItem(20);
-  await t.sql('UPDATE batch SET cost_per_box = 1500 WHERE id = $1', [f.batchId]);
   const { storeId, districtId } = await t.makeStore(2, 'SALEM');
   await t.sql("UPDATE store SET distance = 'FAR' WHERE id = $1", [storeId]);
   const o = await t.placeOrder(rep2.token, storeId, [{ sku_id: f.skuId, qty: 6 }]);
@@ -53,7 +52,7 @@ describe('reports', () => {
 
   it('every report runs for a Super Admin and returns columns and rows', async () => {
     const all = await ids(t.adminToken);
-    assert.equal(all.length, 18);
+    assert.equal(all.length, 16);
     for (const id of all) {
       for (const query of ['', '?group_by=item', '?group_by=month', '?from=2020-01-01&to=2099-12-31&q=x']) {
         const r = await run(id, t.adminToken, query);
@@ -70,7 +69,8 @@ describe('reports', () => {
       assert.equal((await run('rep-orders-by-month', u.token)).status, 403);
     }
     const sa = await ids(admin.token);
-    assert.ok(sa.includes('sales') && sa.includes('stock-value') && sa.includes('margin') && sa.includes('stock-summary') && !sa.includes('loads'));
+    assert.ok(sa.includes('sales') && sa.includes('stock-summary') && !sa.includes('loads'));
+    assert.ok(!sa.includes('stock-value') && !sa.includes('margin'), 'no cost reports (R19)');
     assert.ok(!sa.includes('rep-commission'), 'commission is for the Super Admin only');
     assert.equal((await run('nope')).status, 404);
   });
@@ -81,11 +81,6 @@ describe('reports', () => {
     const reg = (await run('invoice-register', admin.token)).body.rows.find((r: any) => r.invoice_no === invoiceNo);
     assert.deepEqual([reg.total, reg.returned, reg.net], [11700, 3900, 7800]);
     assert.equal((await run('credit-note-register', admin.token)).body.rows[0].total, 3900);
-  });
-
-  it('margin uses the cost of the batch each box came from', async () => {
-    const m = (await run('margin', admin.token)).body.rows[0];
-    assert.deepEqual([m.boxes, m.sales, m.cost, m.margin, m.margin_pct], [6, 11700, 9000, 2700, 23.1]);
   });
 
   it('admins see every rep or pick one', async () => {

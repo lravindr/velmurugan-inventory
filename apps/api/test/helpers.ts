@@ -88,10 +88,8 @@ export async function startTestApp() {
   }
 
   /** Receives stock for one item; returns the receipt result (batches with barcodes). */
-  async function receive(token: string, manufacturerId: number, lines: { item_id: number; mrp: number; expiry: string; qty: number; cost_per_box?: number | null }[]) {
-    // Cost is required on every line (R19); tests that don't care about it get 100 a box.
-    return post('/receipts', token, { receipt_date: today(), manufacturer_id: manufacturerId, vehicle_no: 'tn29ab1234',
-      lines: lines.map((l) => ({ cost_per_box: 100, ...l })) });
+  async function receive(token: string, manufacturerId: number, lines: { item_id: number; mrp: number; expiry: string; qty: number }[]) {
+    return post('/receipts', token, { receipt_date: today(), manufacturer_id: manufacturerId, vehicle_no: 'tn29ab1234', lines });
   }
 
   /** Item with one received batch of `qty` boxes at MRP 150, rated, expiring in a year. */
@@ -158,30 +156,23 @@ export async function startTestApp() {
                         ORDER BY (x.status = $2) DESC, x.seq`, [barcode, status])).map((r: any) => r.code as string);
   }
 
-  /** Scans `qty` boxes of a batch onto a truck, one box per scan; returns the last answer, or the first refusal. */
+  /** Scans `qty` units of a batch onto a truck: the batch barcode once per unit (R29a); returns the last answer, or the first refusal. */
   async function scanBoxes(loadId: number, token: string, barcode: string, qty = 1) {
-    const codes = await boxCodes(barcode);
     let last: Res<any> | undefined;
     for (let n = 0; n < qty; n++) {
-      last = await post(`/loads/${loadId}/scan`, token, { barcode: codes[n] ?? `${barcode}-none` });
+      last = await post(`/loads/${loadId}/scan`, token, { barcode });
       if (last.status !== 200) return last;
     }
     return last!;
   }
 
-  /** Return entries given as "qty boxes of batch X" become one entry per delivered box of that batch (R29a). */
+  /** Return entries given as "qty units of batch X" become one entry per unit, each the batch barcode (R29a). */
   async function boxEntries(entries: any[]) {
-    const used = new Set<string>();
     const out: any[] = [];
     for (const e of entries) {
-      if (!e.barcode) { out.push(e); continue; }
-      const codes = (await boxCodes(e.barcode, 'OUT')).filter((c) => !used.has(c));
-      if (codes.length === 0) { out.push(e); continue; }   // not a batch barcode: keep as typed
-      for (let n = 0; n < e.qty; n++) {
-        const code = codes[n] ?? `${e.barcode}-none`;
-        used.add(code);
-        out.push({ ...e, barcode: code, qty: 1 });
-      }
+      const isBatch = e.barcode && (await sql('SELECT 1 FROM batch WHERE barcode = $1', [e.barcode])).length > 0;
+      if (!isBatch) { out.push(e); continue; }
+      for (let n = 0; n < e.qty; n++) out.push({ ...e, qty: 1 });
     }
     return out;
   }

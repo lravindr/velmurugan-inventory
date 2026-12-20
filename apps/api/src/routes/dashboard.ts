@@ -32,12 +32,7 @@ export async function dashboardRoutes(app: FastifyInstance) {
              (SELECT count(*) FROM credit_note WHERE status = 'RECORDED')::int AS returns_to_receive,
              (SELECT coalesce(sum(physical_qty), 0) FROM sku_stock)::int AS total_boxes,
              (SELECT count(*) FROM sku_stock WHERE physical_qty > 0)::int AS skus_in_stock`);
-    const value = can(req, 'cost.view')
-      ? await one(pool, `SELECT coalesce(sum(b.sellable_qty * b.cost_per_box), 0) AS stock_value,
-                                count(*) FILTER (WHERE b.cost_per_box IS NULL AND b.sellable_qty > 0)::int AS batches_without_cost
-                           FROM batch b WHERE NOT batch_is_expired(b.expiry_month)`)
-      : null;
-    return { near_expiry_days: days, near_expiry: nearExpiry, low_stock: lowStock, ...counts, ...(value ?? {}) };
+    return { near_expiry_days: days, near_expiry: nearExpiry, low_stock: lowStock, ...counts };
   });
 
   app.get('/audit', async (req) => {

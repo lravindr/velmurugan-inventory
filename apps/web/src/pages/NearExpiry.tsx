@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import { api, fmtDate, num, qs, useLoad } from '../api';
 import { Empty, ErrorBox, Loading, NumberInput, Section, WriteOffButton, useAction } from '../components';
 
@@ -51,6 +51,42 @@ export function NearExpiry({ onChange }: { onChange?: () => void }) {
           </table>
         </div>
       ))}
+    </Section>
+  );
+}
+
+/**
+ * Write off old stock (Super Admin's dashboard): units still carrying an old per-unit label (e.g. 1000123-07, from
+ * before labels carried only the batch barcode) are scanned here, one scan per unit, and leave stock (R29a).
+ */
+export function WriteOffOldLabels({ onChange }: { onChange?: () => void }) {
+  const [code, setCode] = useState('');
+  const [log, setLog] = useState<{ ok: boolean; text: string }[]>([]);
+  const input = useRef<HTMLInputElement>(null);
+  const scan = async (ev: FormEvent) => {
+    ev.preventDefault();
+    const c = code.trim();
+    if (!c) return;
+    setCode('');
+    try {
+      const r = await api<any>('/old-labels/write-off', { body: { code: c } });
+      setLog((l) => [{ ok: true, text: `✓ ${r.code} · ${r.item} (MRP ${num(r.mrp)}) written off${r.orders_reduced ? ` · ${r.orders_reduced} order(s) reduced` : ''}` }, ...l].slice(0, 8));
+      onChange?.();
+    } catch (err: any) {
+      setLog((l) => [{ ok: false, text: `✗ ${c}: ${err.message}` }, ...l].slice(0, 8));
+    } finally {
+      input.current?.focus();
+    }
+  };
+  return (
+    <Section title="Write off old stock">
+      <p className="muted" style={{ marginTop: 0 }}>Scan units that still have an <b>old label</b> (a code with a dash, like 1000123-07).
+        Each scan takes one unit out of stock as written off. Current labels carry just the batch number and can't be scanned here.</p>
+      <form onSubmit={scan} className="toolbar">
+        <input ref={input} value={code} onChange={(e) => setCode(e.target.value)} placeholder="Scan an old label…" style={{ fontSize: 18, width: 280 }} />
+        <button type="submit" disabled={!code.trim()}>Write off</button>
+      </form>
+      {log.map((x, i) => <div key={i} className={x.ok ? '' : 'error'} style={{ fontWeight: i === 0 ? 600 : 400 }}>{x.text}</div>)}
     </Section>
   );
 }
