@@ -121,8 +121,8 @@ export async function storeRoutes(app: FastifyInstance) {
   });
 
   /**
-   * Archive a store (R41a): closed, not ordering, or another reason. Refused while it has submitted orders still
-   * waiting for a truck (cancel or deliver them first); its unsubmitted drafts are cancelled. History stays.
+   * Archive a store (R41a): closed, not ordering, or another reason. Refused while it has orders not yet invoiced
+   * (the rep cancels or delivers them first). History stays.
    */
   app.post('/stores/:id/archive', async (req) => {
     requireCap(req, 'stores.manage');
@@ -136,15 +136,12 @@ export async function storeRoutes(app: FastifyInstance) {
       if (!store.active) throw new HttpError(409, `${store.name} is already archived`);
       const open = await rows(c, "SELECT order_no FROM sales_order WHERE store_id = $1 AND status = 'SUBMITTED' ORDER BY id", [id]);
       if (open.length) {
-        throw new HttpError(409, `${store.name} has ${open.length} order(s) waiting for a truck (${open.map((o) => o.order_no).join(', ')}). Cancel or deliver them first.`);
+        throw new HttpError(409, `${store.name} has ${open.length} order(s) not invoiced yet (${open.map((o) => o.order_no).join(', ')}). Cancel or deliver them first.`);
       }
-      const returns = await rows(c, "SELECT id FROM credit_note WHERE store_id = $1 AND status = 'RECORDED'", [id]);
-      if (returns.length) throw new HttpError(409, `${store.name} has ${returns.length} return(s) waiting to be received. Receive or cancel them first.`);
-      const drafts = await rows(c, "UPDATE sales_order SET status = 'CANCELLED' WHERE store_id = $1 AND status = 'DRAFT' RETURNING id", [id]);
       await c.query(`UPDATE store SET active = false, archived_reason = $2, archive_note = $3, archived_at = now(), archived_by = $4 WHERE id = $1`,
         [id, b.reason, b.note, req.user.id]);
-      await audit(c, req.user.id, 'ARCHIVE', 'store', id, { ...b, drafts_cancelled: drafts.length });
-      return { archived: true, drafts_cancelled: drafts.length };
+      await audit(c, req.user.id, 'ARCHIVE', 'store', id, b);
+      return { archived: true };
     });
   });
 

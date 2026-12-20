@@ -6,7 +6,7 @@ export type Cap =
   | 'items.view' | 'items.manage' | 'rates.view' | 'rates.manage' | 'rates.propose' | 'items.group'
   | 'stores.view' | 'stores.manage' | 'stores.add'
   | 'stock.view' | 'stock.receive' | 'stock.adjust'
-  | 'orders.create' | 'orders.all' | 'orders.manage' | 'dispatch.plan' | 'dispatch.scan' | 'invoices.view'
+  | 'orders.create' | 'orders.all' | 'orders.manage' | 'dispatch.scan' | 'invoices.view'
   | 'returns.record' | 'returns.receive' | 'returns.view' | 'reports.view' | 'reports.stock' | 'reports.commission' | 'dashboard.view';
 
 export interface Me {
@@ -148,9 +148,9 @@ export const ROLE_LABEL: Record<string, string> = {
 export const ROLE_HELP: Record<string, string> = {
   SUPER_ADMIN: 'Everything: users, settings, rates, all approvals, write-offs, commission report.',
   ADMIN: 'Orders, stores, price proposals, item grouping, reports.',
-  SALES_REP: 'Talks to customers and takes orders; sees only their own.',
+  SALES_REP: 'Takes orders (reserved at once), generates their Delivery Notes and invoices; sees only their own.',
   RECEIVING_AGENT: 'Receives and labels trucks (prices approved by a Super Admin) and handles returns.',
-  DELIVERY_AGENT: 'Plans the truck, loads it by barcode, closes it into invoices.',
+  DELIVERY_AGENT: 'Picks up Delivery Notes, loads them by barcode and confirms them.',
 };
 
 export function roleText(u: { role: string }) {

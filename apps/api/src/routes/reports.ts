@@ -177,19 +177,21 @@ export const REPORTS: Record<string, Report> = {
 
   // ---------- Dispatch ----------
   loads: {
-    title: 'Loads by date / district / vehicle', group: 'Dispatch', cap: 'dispatch.plan', params: ['period', 'district', 'q'],
-    note: 'Search by vehicle number.',
+    title: 'Delivery Notes by date', group: 'Dispatch', cap: 'orders.manage', params: ['period', 'district', 'q'],
+    note: 'One Delivery Note per order (R3): who generated it, which Delivery Agent loaded it, and its invoice. Search by store or number.',
     run: async (p) => ({
-      columns: [c('load_no', 'Load'), c('load_date', 'Date', 'date'), c('district', 'District'), c('vehicle_no', 'Vehicle'), c('driver_name', 'Driver'),
-        c('status', 'Status'), c('orders', 'Orders', 'int'), c('boxes', 'Qty', 'int'), c('invoices', 'Invoices', 'int'), c('value', 'Invoiced', 'money')],
+      columns: [c('load_no', 'Delivery Note'), c('load_date', 'Date', 'date'), c('store', 'Store'), c('district', 'District'), c('order_no', 'Order'),
+        c('rep', 'Rep'), c('agent', 'Delivery Agent'), c('status', 'Status'), c('boxes', 'Qty', 'int'), c('invoice_no', 'Invoice'), c('value', 'Invoiced', 'money')],
       rows: await rows(pool, `
-        SELECT ld.load_no, ld.load_date, d.name AS district, ld.vehicle_no, ld.driver_name, ld.status,
-               (SELECT count(DISTINCT l.order_id) FROM load_line ll JOIN order_line l ON l.id = ll.order_line_id WHERE ll.load_id = ld.id)::int AS orders,
+        SELECT ld.load_no, ld.load_date, st.name AS store, d.name AS district, o.order_no, ru.full_name AS rep, ag.full_name AS agent, ld.status,
                (SELECT coalesce(sum(planned_qty), 0) FROM load_line WHERE load_id = ld.id)::int AS boxes,
-               (SELECT count(*) FROM invoice WHERE load_id = ld.id)::int AS invoices,
+               (SELECT string_agg(invoice_no, ', ') FROM invoice WHERE load_id = ld.id) AS invoice_no,
                (SELECT coalesce(sum(total), 0) FROM invoice WHERE load_id = ld.id) AS value
           FROM load ld JOIN district d ON d.id = ld.district_id
-         WHERE ${PERIOD('ld.load_date', 1)} AND ($3::int IS NULL OR d.id = $3) AND ($4::text IS NULL OR ld.vehicle_no ILIKE '%' || $4 || '%')
+          LEFT JOIN sales_order o ON o.id = ld.order_id LEFT JOIN store st ON st.id = o.store_id
+          LEFT JOIN app_user ru ON ru.id = o.rep_id LEFT JOIN app_user ag ON ag.id = ld.agent_id
+         WHERE ${PERIOD('ld.load_date', 1)} AND ($3::int IS NULL OR d.id = $3) AND (st.id IS NULL OR st.active)
+           AND ($4::text IS NULL OR ld.load_no ILIKE '%' || $4 || '%' OR st.name ILIKE '%' || $4 || '%')
          ORDER BY ld.load_date DESC, ld.id DESC`, [p.from ?? null, p.to ?? null, p.district_id ?? null, p.q || null]),
     }),
   },

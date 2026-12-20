@@ -20,16 +20,16 @@ export function Invoices() {
         {data && <span>{num(data.length)} invoices · <b>₹{money(total)}</b></span>}
       </div>
       <Loading loading={loading && !data} error={error} />
-      {data && (data.length === 0 ? <Empty>No invoices yet — they are created when a truck load is closed</Empty> : (
+      {data && (data.length === 0 ? <Empty>No invoices yet — the rep generates one when the Delivery Agent has confirmed the Delivery Note</Empty> : (
         <div className="table-wrap">
           <table className="grid">
-            <thead><tr><th>Invoice</th><th>Date</th><th>Store</th><th>Area</th><th>District</th><th>Load</th><th>Vehicle</th>
+            <thead><tr><th>Invoice</th><th>Date</th><th>Store</th><th>Area</th><th>District</th><th>Delivery Note</th>
               <th className="n">Qty</th><th className="n">Amount ₹</th></tr></thead>
             <tbody>
               {data.map((v: any) => (
                 <tr key={v.id} className="click" onClick={() => nav(`/invoices/${v.id}`)}>
                   <td>{v.invoice_no}</td><td>{fmtDate(v.invoice_date)}</td><td>{v.store_name}</td><td>{v.store_area}</td><td>{v.district}</td>
-                  <td>{v.load_no}</td><td>{v.vehicle_no}</td><td className="n">{num(v.boxes)}</td><td className="n">{money(v.total)}</td>
+                  <td>{v.load_no}</td><td className="n">{num(v.boxes)}</td><td className="n">{money(v.total)}</td>
                 </tr>
               ))}
             </tbody>

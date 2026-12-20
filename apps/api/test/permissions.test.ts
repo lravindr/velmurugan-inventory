@@ -40,12 +40,12 @@ describe('persona capabilities reported to the apps (one persona per user)', () 
     // No Invoices screen, but they can look an invoice up to record a return.
     assert.equal((await t.get('/invoices?q=x', receiving.token)).status, 200);
   });
-  it('Delivery Agent: plans, loads and closes trucks', async () => {
-    assert.deepEqual(await caps(delivery.token), ['dispatch.plan', 'dispatch.scan', 'invoices.view', 'items.view'].sort());
+  it('Delivery Agent: picks up, loads and confirms Delivery Notes; nothing else', async () => {
+    assert.deepEqual(await caps(delivery.token), ['dispatch.scan', 'items.view'].sort());
     for (const path of ['/alerts', '/stock', '/stores']) assert.equal((await t.get(path, delivery.token)).status, 403, `no ${path}`);
   });
-  it('Sales Rep: takes orders; no Dashboard', async () => {
-    assert.deepEqual(await caps(rep.token), ['items.view', 'orders.create', 'stock.view', 'stores.add', 'stores.view'].sort());
+  it('Sales Rep: takes orders, generates Delivery Notes and invoices, sees those invoices; no Dashboard', async () => {
+    assert.deepEqual(await caps(rep.token), ['invoices.view', 'items.view', 'orders.create', 'stock.view', 'stores.add', 'stores.view'].sort());
     assert.equal((await t.get('/alerts', rep.token)).status, 403);
   });
 });
@@ -116,7 +116,7 @@ describe('Admin', () => {
       lines: [{ item_id: fixture.itemId, mrp: 150, expiry: month(6), qty: 1 }],
     });
     assert.equal(r.status, 403);
-    assert.equal((await t.get('/dispatch/overview', admin.token)).status, 403);
+    assert.equal((await t.get('/loads', admin.token)).status, 403, 'no loading');
     assert.equal((await t.post('/returns', admin.token, { invoice_id: 1, scans: ['1'] })).status, 403, 'the Admin pays returns but does not take them');
     assert.equal((await t.get('/credit-notes', admin.token)).status, 200, 'the Admin sees the Return invoices');
   });
@@ -132,8 +132,8 @@ describe('Receiving Agent', () => {
     assert.equal(r.body.pending, true);
   });
 
-  it("can't plan or load trucks, or take orders", async () => {
-    assert.equal((await t.get('/dispatch/overview', receiving.token)).status, 403);
+  it("can't load Delivery Notes or take orders", async () => {
+    assert.equal((await t.get('/loads', receiving.token)).status, 403);
     assert.equal((await t.get('/orders', receiving.token)).status, 403);
   });
 
@@ -151,6 +151,7 @@ describe('Delivery Agent', () => {
     assert.equal(r.status, 403);
     assert.equal((await t.get('/credit-notes', delivery.token)).status, 403);
     assert.equal((await t.get('/orders', delivery.token)).status, 403);
-    assert.equal((await t.get('/dispatch/overview', delivery.token)).status, 200);
+    assert.equal((await t.get('/loads', delivery.token)).status, 200);
+    assert.equal((await t.get('/invoices', delivery.token)).status, 403, 'no invoices');
   });
 });

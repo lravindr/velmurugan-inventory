@@ -22,8 +22,7 @@ export type Cap =
   | 'orders.create'     // take orders (own orders only, unless orders.all)
   | 'orders.all'        // see everyone's orders (Admin, Super Admin)
   | 'orders.manage'     // order and sales reports across all reps (Admin, Super Admin)
-  | 'dispatch.plan'     // plan truck loads, close them, generate invoices
-  | 'dispatch.scan'     // scan boxes onto a truck
+  | 'dispatch.scan'     // load Delivery Notes: pick one up, scan, reduce/remove, confirm (Delivery Agent)
   | 'invoices.view'
   | 'returns.record'    // look up a store's invoice to take a return against it
   | 'returns.receive'   // take a return: scan the units, get the Return invoice to be paid (Receiving Agent)
@@ -35,20 +34,21 @@ export type Cap =
 
 const ALL_CAPS: Cap[] = ['users.manage', 'settings.manage', 'items.view', 'items.manage',
   'rates.view', 'rates.manage', 'rates.propose', 'items.group', 'stores.view', 'stores.manage', 'stores.add', 'stock.view', 'stock.receive',
-  'stock.adjust', 'orders.create', 'orders.all', 'orders.manage', 'dispatch.plan', 'dispatch.scan', 'invoices.view',
+  'stock.adjust', 'orders.create', 'orders.all', 'orders.manage', 'dispatch.scan', 'invoices.view',
   'returns.record', 'returns.receive', 'returns.view', 'reports.view', 'reports.stock', 'reports.commission', 'dashboard.view'];
 
 const PERSONA_CAPS: Record<Exclude<Role, 'SUPER_ADMIN'>, Cap[]> = {
   // Everyone's orders, stores, price proposals, grouping, invoices, reports.
   ADMIN: ['stores.manage', 'rates.view', 'rates.propose', 'items.group', 'orders.create', 'orders.all', 'orders.manage',
           'invoices.view', 'returns.view', 'reports.view', 'reports.stock'],
-  // Talks to customers and takes orders (sees only their own); no Dashboard, Rate Update, Invoices or Reports.
-  SALES_REP: ['orders.create', 'stores.add'],
+  // Talks to customers and takes orders (sees only their own); generates each order's Delivery Note and invoice and sees
+  // those invoices. No Dashboard, Rate Update or Reports.
+  SALES_REP: ['orders.create', 'stores.add', 'invoices.view'],
   // Receives trucks (prices approved by a Super Admin) and takes returns; the Admin pays the Return invoice.
   // No Invoices screen: to take a return they look the invoice up from Returns (returns.record).
   RECEIVING_AGENT: ['stock.receive', 'returns.record', 'returns.receive'],
-  // Plans the truck, loads it by barcode and closes it into invoices.
-  DELIVERY_AGENT: ['dispatch.plan', 'dispatch.scan', 'invoices.view'],
+  // Picks up Delivery Notes, loads them by barcode, reduces/removes items and confirms them. No invoices.
+  DELIVERY_AGENT: ['dispatch.scan'],
 };
 
 export function capsFor(u: SessionUser): Cap[] {

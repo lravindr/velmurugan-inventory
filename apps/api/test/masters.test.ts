@@ -22,9 +22,9 @@ describe('users', () => {
     const rep = await caps('SALES_REP');
     const admin = await caps('ADMIN');
     assert.ok(receiving.includes('stock.receive') && receiving.includes('returns.record') && !receiving.includes('dispatch.scan'));
-    assert.ok(delivery.includes('dispatch.plan') && delivery.includes('dispatch.scan') && !delivery.includes('stock.receive'));
+    assert.deepEqual([...delivery].sort(), ['dispatch.scan', 'items.view'], 'loads Delivery Notes, nothing else');
     assert.ok(rep.includes('orders.create') && !rep.includes('orders.manage'));
-    assert.ok(admin.includes('items.group') && !admin.includes('dispatch.plan') && !admin.includes('returns.record'));
+    assert.ok(admin.includes('items.group') && !admin.includes('dispatch.scan') && !admin.includes('returns.record'));
   });
 
   it('treats phone as optional, but it must be 10 digits when given', async () => {
@@ -131,7 +131,7 @@ describe('districts, areas and stores', () => {
     assert.equal((await t.sql('SELECT archived_reason FROM store WHERE id = $1', [id]))[0].archived_reason, 'CLOSED');
   });
 
-  it('an Admin archives a store with a reason; not while it has orders waiting for a truck (R41a)', async () => {
+  it('an Admin archives a store with a reason; not while it has orders not invoiced yet (R41a)', async () => {
     const admin = await t.makeUser('ADMIN');
     const rep = await t.makeUser('REP');
     const f = await t.stockedItem(10);
@@ -143,15 +143,11 @@ describe('districts, areas and stores', () => {
     const o = await t.placeOrder(rep.token, storeId, [{ sku_id: f.skuId, qty: 2 }]);
     const blocked = await archive({ reason: 'NOT_ORDERING' });
     assert.equal(blocked.status, 409);
-    assert.match(blocked.body.error, /waiting for a truck/);
-    // A submitted order can't be cancelled (R13): the store can be archived once it has been delivered.
-    await t.sql("UPDATE sales_order SET status = 'CLOSED' WHERE id = $1", [o.orderId]);
-    const draft = (await t.post('/orders', rep.token, { store_id: storeId, lines: [{ sku_id: f.skuId, qty: 1 }] })).body.id;
+    assert.match(blocked.body.error, /not invoiced yet/);
+    assert.equal((await t.post(`/orders/${o.orderId}/cancel`, rep.token)).status, 200, 'the rep cancels the open order');
 
     const ok = await archive({ reason: 'NOT_ORDERING', note: 'No orders since June' });
     assert.equal(ok.status, 200, JSON.stringify(ok.body));
-    assert.equal(ok.body.drafts_cancelled, 1);
-    assert.equal((await t.sql('SELECT status FROM sales_order WHERE id = $1', [draft]))[0].status, 'CANCELLED');
     assert.equal((await t.post('/orders', rep.token, { store_id: storeId, lines: [] })).status, 400, "can't order for an archived store");
     assert.equal((await archive({ reason: 'CLOSED' })).status, 409, 'already archived');
 
