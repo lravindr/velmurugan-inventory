@@ -95,6 +95,22 @@ describe('goods are labelled at unloading; the Super Admin approves the prices (
     assert.equal((await t.sql('SELECT item_group FROM item WHERE name = $1', [name]))[0].item_group, '', 'created at once, without a group');
   });
 
+  it('a product is packaging + item name + unit + MRP (rule 18a)', async () => {
+    const { manufacturerId } = await t.makeItem();
+    const name = t.unique('Gulkand ');
+    const item = (unit: string, content: string) => ({ name, unit, content, item_group: '' });
+    const send = (ni: any, mrp: number) => t.post('/receipts', wh.token, receipt(manufacturerId, [{ new_item: ni, mrp, expiry: month(6), qty: 1 }]));
+    assert.equal((await send(item('BOX', '60 PAK'), 50)).status, 200);
+    const same = await send(item('box', '60 pak'), 50);
+    assert.equal(same.status, 400, 'the exact product exists: pick it');
+    assert.match(same.body.error, /already exists/);
+    assert.equal((await send(item('BOX', '24 PAK'), 50)).status, 200, 'another unit is another item');
+    assert.equal((await send(item('BOX', '60 PAK'), 60)).status, 200, 'a new MRP is a new product of the same item');
+    const rows = await t.sql(`SELECT i.content, string_agg(s.mrp::int::text, ',' ORDER BY s.mrp) AS mrps FROM item i JOIN sku s ON s.item_id = i.id
+                               WHERE i.name = $1 GROUP BY i.id, i.content ORDER BY i.content`, [name]);
+    assert.deepEqual(rows.map((r: any) => [r.content, r.mrps]), [['24 PAK', '50'], ['60 PAK', '50,60']]);
+  });
+
   it("a Super Admin's own receipt is available at once", async () => {
     const f = await t.stockedItem(1);
     const r = await t.post('/receipts', t.adminToken, receipt(f.manufacturerId, [{ item_id: f.itemId, mrp: 150, expiry: month(8), qty: 2 }]));

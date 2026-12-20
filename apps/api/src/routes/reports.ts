@@ -32,10 +32,10 @@ const PERIOD = (col: string, i: number) => `($${i}::date IS NULL OR ${col} >= $$
 /** Reps only ever see their own orders (R12); admins may pick a rep. */
 const repFilter = (p: Params, req: FastifyRequest) => (can(req, 'orders.manage') ? p.rep_id ?? null : req.user.id);
 const SKU_JOINS = 'JOIN item i ON i.id = s.item_id JOIN manufacturer m ON m.id = i.manufacturer_id';
-const PACK = `i.unit AS packaging, i.content`;   // the item's two units (rule 18): packaging (BOX) and item pack (60 PAK)
+const PACK = `i.unit AS packaging, i.content`;   // the item's two units (rule 18): packaging (BOX) and unit (60 PAK)
 
 const c = (key: string, label: string, type?: Col['type']): Col => ({ key, label, type });
-const ITEM_COLS = [c('company', 'Company'), c('item_group', 'Group'), c('item', 'Item'), c('packaging', 'Packaging'), c('pack', 'Item pack'), c('mrp', 'MRP', 'money')];
+const ITEM_COLS = [c('company', 'Company'), c('item_group', 'Group'), c('item', 'Item'), c('packaging', 'Packaging'), c('pack', 'Unit'), c('mrp', 'MRP', 'money')];
 
 export const REPORTS: Record<string, Report> = {
   // ---------- Stock ----------

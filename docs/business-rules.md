@@ -167,11 +167,18 @@ All cells confirmed by the product owner (Dec 2026).
 ## Units, cost & pricing
 18. **Whole units only, with two item units.** Stock, orders, loads and invoices are counted in
     whole units of the item's **packaging** (e.g. BOX) — what is received, labelled and scanned.
-    Each item also has its **item pack**, what one packaging holds (e.g. 60 PAK). Screens,
-    documents and reports show both side by side as **Packaging** and **Item pack** (labels and
-    phone lists: "BOX · 60 PAK"). Quantities are headed **Qty**. Both are picked from dropdowns of the
-    units in use plus common ones (item pack = a count plus a unit); there is no free-text
-    "Other", so units stay consistent. No loose sales or unit conversion. Every label of a batch carries the batch barcode (R29a). (Product owner, Dec 2026.)
+    Each item also has its **unit**, what one packaging holds (e.g. 60 PAK). Screens, documents
+    and reports show both side by side as **Packaging** and **Unit**; labels show the unit only.
+    Quantities are headed **Qty**. Both are picked from dropdowns of the units in use plus common
+    ones (unit = a count plus a unit, PAK by default for a new item); there is no free-text
+    "Other". No loose sales or unit conversion. Every label of a batch carries the batch barcode
+    (R29a). (Product owner, Dec 2026.)
+18a. **A product is packaging + item name + unit + MRP** (product owner, Dec 2026). On Receive
+    the agent picks a product — the list shows each item at each MRP, e.g. "Gulkand pkt · 60 PAK ·
+    ₹50" — and its MRP is fixed, not typed. A new MRP, or a new item, is entered with **+** (new
+    item: name, packaging, unit, MRP). The same name with another packaging or unit is a separate
+    item; the same name, packaging and unit at a new MRP becomes a new product of that item; the
+    exact same product is refused ("choose it from the list"). Names are compared ignoring capitals.
 19. **Purchase cost is not recorded** (product owner, Dec 2026): it is handled outside this
     system. Receive doesn't ask for it, no screen shows it, and there are no stock-value or
     margin reports. Costs entered before this change were cleared (migration 016).

@@ -65,7 +65,7 @@ export function DeliveryNote() {
           <div>Vehicle {load.vehicle_no} · Driver {load.driver_name}</div></>} />
         <h3 style={{ margin: '8px 0 4px' }}>Barcodes to load</h3>
         <table className="print-table">
-          <thead><tr><th>Item</th><th>Packaging</th><th>Item pack</th><th className="n">MRP</th><th className="n">Qty</th><th>Barcodes (qty · expiry)</th></tr></thead>
+          <thead><tr><th>Item</th><th>Packaging</th><th>Unit</th><th className="n">MRP</th><th className="n">Qty</th><th>Barcodes (qty · expiry)</th></tr></thead>
           <tbody>
             {items.map((x: any) => (
               <tr key={x.sku_id}>
@@ -86,7 +86,7 @@ export function DeliveryNote() {
         </table>
         <h3 style={{ margin: '14px 0 4px' }}>By store</h3>
         <table className="print-table">
-          <thead><tr><th>#</th><th>Store / Item</th><th>Packaging</th><th>Item pack</th><th className="n">MRP</th><th className="n">Qty</th><th className="n">Loaded</th></tr></thead>
+          <thead><tr><th>#</th><th>Store / Item</th><th>Packaging</th><th>Unit</th><th className="n">MRP</th><th className="n">Qty</th><th className="n">Loaded</th></tr></thead>
           <tbody>
             {[...stores.values()].map((ls, i) => [
               <tr key={`s${i}`} className="store-row"><td>{i + 1}</td><td colSpan={5}><b>{ls[0].store}</b> · {ls[0].area} · {[...new Set(ls.map((l) => l.order_no))].join(', ')}</td></tr>,
@@ -143,7 +143,7 @@ export function InvoicePrint() {
           <div className="muted">Orders: {v.orders.map((o: any) => `${o.order_no} (${o.rep})`).join(', ')}</div>
         </div>
         <table className="print-table">
-          <thead><tr><th>#</th><th>Company</th><th>Item</th><th>Packaging</th><th>Item pack</th><th className="n">MRP</th><th className="n">Qty</th><th className="n">Rate ₹</th><th className="n">Amount ₹</th></tr></thead>
+          <thead><tr><th>#</th><th>Company</th><th>Item</th><th>Packaging</th><th>Unit</th><th className="n">MRP</th><th className="n">Qty</th><th className="n">Rate ₹</th><th className="n">Amount ₹</th></tr></thead>
           <tbody>
             {v.lines.map((l: any, i: number) => (
               <tr key={l.id}><td>{i + 1}</td><td>{l.manufacturer}</td><td>{l.item_name}</td><td>{l.packaging}</td><td>{l.pack}</td><td className="n">{num(l.mrp)}</td>
@@ -186,7 +186,7 @@ export function CreditNotePrint() {
           {cn.note && <div className="muted">Note: {cn.note}</div>}
         </div>
         <table className="print-table">
-          <thead><tr><th>#</th><th>Company</th><th>Item</th><th>Packaging</th><th>Item pack</th><th className="n">MRP</th><th className="n">Qty</th><th className="n">Rate ₹</th><th className="n">Amount ₹</th></tr></thead>
+          <thead><tr><th>#</th><th>Company</th><th>Item</th><th>Packaging</th><th>Unit</th><th className="n">MRP</th><th className="n">Qty</th><th className="n">Rate ₹</th><th className="n">Amount ₹</th></tr></thead>
           <tbody>
             {lines.map((l: any, i: number) => (
               <tr key={l.id}><td>{i + 1}</td><td>{l.manufacturer}</td><td>{l.item_name}</td><td>{l.packaging}</td><td>{l.pack}</td><td className="n">{num(l.mrp)}</td>

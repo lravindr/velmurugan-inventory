@@ -58,7 +58,7 @@ export function Items() {
           <div className="table-wrap">
             <table className="grid">
               <thead><tr>{grouping && <th><input type="checkbox" checked={allPicked} aria-label="Select all"
-                onChange={() => setPicked(allPicked ? new Set() : new Set(list.map((i) => i.id)))} /></th>}<th>Company</th><th>Item</th><th>Packaging</th><th>Item pack</th><th>Group</th><th className="n">Min stock</th><th>MRPs</th>{can('items.manage') && <th />}</tr></thead>
+                onChange={() => setPicked(allPicked ? new Set() : new Set(list.map((i) => i.id)))} /></th>}<th>Company</th><th>Item</th><th>Packaging</th><th>Unit</th><th>Group</th><th className="n">Min stock</th><th>MRPs</th>{can('items.manage') && <th />}</tr></thead>
               <tbody>
                 {items.data.map((i: any) => (
                   <tr key={i.id} className={(i.active ? '' : 'inactive') + (picked.has(i.id) ? ' ok' : '')}>
@@ -129,7 +129,7 @@ function ItemForm({ item, manufacturers, onClose, onSaved }: { item: any; manufa
         <label>Manufacturer</label><b>{manufacturers.find((m) => m.id === Number(f.manufacturer_id))?.name}</b>
         <label>Item name</label><input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} autoFocus />
         <label>Packaging</label><span><PackagingSelect value={f.unit} units={units} onChange={(v) => setF({ ...f, unit: v })} /></span>
-        <label>Item pack</label><span><ItemPackInput value={f.content} units={units} onChange={(v) => setF({ ...f, content: v })} /></span>
+        <label>Unit</label><span><ItemPackInput value={f.content} units={units} onChange={(v) => setF({ ...f, content: v })} /></span>
         <label>Group</label>
         <input value={f.item_group} onChange={(e) => setF({ ...f, item_group: e.target.value })} placeholder="e.g. Double Egg" list="item-groups" />
         <datalist id="item-groups">{groups.data?.map((g: any) => <option key={g.name} value={g.name} />)}</datalist>

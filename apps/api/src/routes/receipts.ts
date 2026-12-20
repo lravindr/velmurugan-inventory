@@ -65,13 +65,21 @@ async function postReceipt(c: pg.PoolClient, receivedBy: number, b: ReceiptBody,
   for (const [n, l] of b.lines.entries()) {
     let itemId = l.item_id;
     if (l.new_item) {
-      const key = l.new_item.name.toUpperCase();
+      // A product is packaging + item name + unit + MRP (rule 18a): the same name with another packaging or unit is a
+      // separate item; the same name, packaging and unit with a new MRP is a new product of that item.
+      const ni = l.new_item;
+      const key = [ni.name, ni.unit, ni.content].map((x) => x.trim().toUpperCase()).join('|');
       itemId = created.get(key);
       if (itemId === undefined) {
-        const dup = await one(c, 'SELECT id, name FROM item WHERE manufacturer_id = $1 AND upper(name) = $2', [manufacturerId, key]);
-        // An earlier part of the same truck created it: this part's boxes are the same item.
+        const dup = await one(c, `SELECT id, name, unit, content FROM item WHERE manufacturer_id = $1 AND upper(trim(name)) = $2
+                                     AND upper(trim(unit)) = $3 AND upper(trim(content)) = $4 ORDER BY id LIMIT 1`,
+          [manufacturerId, ...key.split('|')]);
+        const sameMrp = dup && await one(c, 'SELECT 1 FROM sku WHERE item_id = $1 AND mrp = $2', [dup.id, l.mrp]);
+        // An earlier part of the same truck created it: this part's units are the same product.
         if (dup && truck?.created_item_ids?.includes(dup.id)) { created.set(key, dup.id); itemId = dup.id; }
-        else if (dup) throw new HttpError(400, `Line ${n + 1}: ${dup.name} already exists for this company. Choose it from the list instead.`);
+        else if (sameMrp) {
+          throw new HttpError(400, `Line ${n + 1}: ${dup.name} · ${dup.unit} · ${dup.content} at MRP ${l.mrp} already exists. Choose it from the list instead.`);
+        } else if (dup) { created.set(key, dup.id); itemId = dup.id; }   // a new MRP: a new product of the existing item
       }
       if (itemId === undefined) {
         const it = await one(c,

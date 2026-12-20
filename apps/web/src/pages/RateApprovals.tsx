@@ -173,7 +173,7 @@ function ReviewReceipt({ r, onClose, onDone }: { r: any; onClose: () => void; on
         Approving releases them for reservation; reps book all future orders of each item + MRP at these rates.</p>
       <div className="table-wrap">
         <table className="grid">
-          <thead><tr><th>#</th><th>Item</th><th>Packaging</th><th>Item pack</th><th className="n">MRP</th><th>Expiry</th><th className="n">Qty</th>
+          <thead><tr><th>#</th><th>Item</th><th>Packaging</th><th>Unit</th><th className="n">MRP</th><th>Expiry</th><th className="n">Qty</th>
             <th>R1 / R2 / R3</th></tr></thead>
           <tbody>
             {p.lines.map((l: any, n: number) => {
