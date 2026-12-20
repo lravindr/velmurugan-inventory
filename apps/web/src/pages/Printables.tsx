@@ -77,7 +77,7 @@ export function DeliveryNote() {
                   {(() => { const split = x.loaded.length + x.to_load.length > 1; return <>
                   {x.loaded.map((b: any) => <div key={`l${b.barcode}${b.swapped_from}`}>✓ <b>{b.barcode}</b>{split && <> × {num(b.qty)}</>}
                     {b.swapped_from && <> · <i>swap for {b.swapped_from}</i></>}</div>)}
-                  {x.to_load.map((b: any) => <div key={`t${b.barcode}`}>☐ <b>{b.barcode}</b>{split && <> × {num(b.qty)}</>}</div>)}
+                  {x.to_load.map((b: any) => <div key={`t${b.barcode}`}><b>{b.barcode}</b>{split && <> × {num(b.qty)}</>}</div>)}
                   </>; })()}
                   {load.status === 'OPEN' && x.planned > x.scanned && x.to_load.reduce((t: number, b: any) => t + b.qty, 0) < x.planned - x.scanned &&
                     <div className="muted">Not enough free stock for the rest</div>}
