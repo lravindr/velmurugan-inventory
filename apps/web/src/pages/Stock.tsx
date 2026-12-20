@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { api, fmtDate, fmtDateTime, money, num, qs, useLoad, pack } from '../api';
+import { api, fmtDate, fmtDateTime, money, num, qs, useLoad, pack, packaging } from '../api';
 import { Empty, ErrorBox, GroupSelect, Loading, Modal, NumberInput, Section, useAction, useAuth, useCan } from '../components';
 
 export function Stock() {
@@ -57,7 +57,7 @@ export function Stock() {
               <tbody>
                 {stock.map((s: any) => (
                   <tr key={s.sku_id} className={repView ? '' : 'click' + (s.low_stock ? ' pending' : '')} onClick={() => !repView && setSkuId(s.sku_id)}>
-                    <td>{s.manufacturer}</td><td>{s.item_group}</td><td>{s.item}</td><td>{pack(s)}</td><td className="n">{num(s.mrp)}</td>
+                    <td>{s.manufacturer}</td><td>{s.item_group}</td><td>{s.item}</td><td>{packaging(s)}</td><td>{pack(s)}</td><td className="n">{num(s.mrp)}</td>
                     {!repView && <><td>{s.rated ? <span className="tag ok">set</span> : <span className="tag warn">not set</span>}</td>
                     <td className="n">{num(s.physical_qty)}</td><td className="n">{num(s.reserved_qty)}</td></>}
                     <td className="n"><b>{num(s.available_qty)}</b>{!repView && s.low_stock && <span className="tag warn" style={{ marginLeft: 4 }}>low</span>}</td>

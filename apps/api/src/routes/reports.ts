@@ -33,10 +33,10 @@ const PERIOD = (col: string, i: number) => `($${i}::date IS NULL OR ${col} >= $$
 /** Reps only ever see their own orders (R12); admins may pick a rep. */
 const repFilter = (p: Params, req: FastifyRequest) => (can(req, 'orders.manage') ? p.rep_id ?? null : req.user.id);
 const SKU_JOINS = 'JOIN item i ON i.id = s.item_id JOIN manufacturer m ON m.id = i.manufacturer_id';
-const PACK = `coalesce(nullif(i.content, ''), i.unit)`;   // what the pack holds, e.g. "60 PAK" (rule 18)
+const PACK = `i.unit AS packaging, i.content`;   // the item's two units (rule 18): packaging (BOX) and item pack (60 PAK)
 
 const c = (key: string, label: string, type?: Col['type']): Col => ({ key, label, type });
-const ITEM_COLS = [c('company', 'Company'), c('item_group', 'Group'), c('item', 'Item'), c('pack', 'Pack'), c('mrp', 'MRP', 'money')];
+const ITEM_COLS = [c('company', 'Company'), c('item_group', 'Group'), c('item', 'Item'), c('packaging', 'Packaging'), c('pack', 'Item pack'), c('mrp', 'MRP', 'money')];
 
 export const REPORTS: Record<string, Report> = {
   // ---------- Stock ----------
@@ -293,7 +293,7 @@ export const REPORTS: Record<string, Report> = {
       columns: [...ITEM_COLS.filter((x) => x.key !== 'item_group'), c('boxes', 'Qty sold', 'int'), c('sales', 'Sales', 'money'),
         c('cost', 'Cost', 'money'), c('margin', 'Margin', 'money'), c('margin_pct', 'Margin %', 'pct'), c('boxes_without_cost', 'Qty without cost', 'int')],
       rows: await rows(pool, `
-        SELECT il.manufacturer AS company, il.item_name AS item, il.pack, il.mrp, sum(x.qty)::int AS boxes, sum(x.qty * il.rate) AS sales,
+        SELECT il.manufacturer AS company, il.item_name AS item, il.packaging, il.pack, il.mrp, sum(x.qty)::int AS boxes, sum(x.qty * il.rate) AS sales,
                sum(x.qty * b.cost_per_box) AS cost,
                sum(x.qty * il.rate) FILTER (WHERE b.cost_per_box IS NOT NULL) - coalesce(sum(x.qty * b.cost_per_box), 0) AS margin,
                round(100 * (sum(x.qty * il.rate) FILTER (WHERE b.cost_per_box IS NOT NULL) - coalesce(sum(x.qty * b.cost_per_box), 0))
@@ -302,7 +302,7 @@ export const REPORTS: Record<string, Report> = {
           FROM invoice_line_batch x JOIN invoice_line il ON il.id = x.invoice_line_id JOIN invoice v ON v.id = il.invoice_id
           JOIN store st ON st.id = v.store_id AND st.active JOIN batch b ON b.id = x.batch_id JOIN sku s ON s.id = il.sku_id ${SKU_JOINS}
          WHERE ${PERIOD('v.invoice_date', 1)} AND ($3::int IS NULL OR m.id = $3)
-         GROUP BY il.manufacturer, il.item_name, il.pack, il.mrp
+         GROUP BY il.manufacturer, il.item_name, il.packaging, il.pack, il.mrp
          ORDER BY margin DESC NULLS LAST`, [p.from ?? null, p.to ?? null, p.manufacturer_id ?? null]),
     }),
   },

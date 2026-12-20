@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import JsBarcode from 'jsbarcode';
-import { api, fmtDate, num, useLoad, pack } from '../api';
+import { api, fmtDate, num, useLoad, pack, packLine } from '../api';
 import { Loading, Section } from '../components';
 
 type Paper = 'roll' | 'a4';
@@ -83,7 +83,7 @@ function Label({ b }: { b: any }) {
   return (
     <div className="label">
       <div className="t">{b.manufacturer} · {b.item}</div>
-      <div className="m"><span>MRP ₹{num(b.mrp)}</span><span className="pack">{pack(b)}</span><span>EXP {b.expiry}</span></div>
+      <div className="m"><span>MRP ₹{num(b.mrp)}</span><span className="pack">{packLine(b)}</span><span>EXP {b.expiry}</span></div>
       <svg ref={ref} />
       <div className="m"><span>Batch <b>{b.barcode}</b></span><span><b>{b.box.seq}</b> of {b.of}</span></div>
     </div>

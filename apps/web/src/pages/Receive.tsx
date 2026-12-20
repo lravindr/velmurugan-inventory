@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { api, fmtDate, num, qs, todayIso, useLoad, pack } from '../api';
+import { api, fmtDate, num, qs, todayIso, useLoad, pack, packaging } from '../api';
 import { Empty, ErrorBox, Loading, NumberInput, Section, useAction, useAuth, useCan } from '../components';
 
 interface NewItem { name: string; unit: string; content: string; item_group: string }
@@ -137,7 +137,7 @@ export function Receive() {
           <div className="table-wrap" style={{ marginTop: 14 }}>
             <table className="grid">
               <thead><tr>
-                <th>#</th><th>Item</th><th>Pack</th><th className="n">MRP</th><th>Expiry (month)</th><th className="n">Qty</th>
+                <th>#</th><th>Item</th><th>Packaging</th><th>Item pack</th><th className="n">MRP</th><th>Expiry (month)</th><th className="n">Qty</th>
                 <th className="n">Cost / unit *</th><th />
               </tr></thead>
               <tbody>
@@ -161,11 +161,14 @@ export function Receive() {
                           </select>
                         )}
                       </td>
-                      <td>{l.new_item ? (
-                        // Only what the pack holds, e.g. "60 PAK" (rule 18) — the unit itself isn't asked for.
-                        <input value={l.new_item.content} placeholder="e.g. 60 PAK" title="What one pack contains" style={{ width: 110 }}
-                          onChange={(e) => setLine(n, { new_item: { ...l.new_item!, content: e.target.value.toUpperCase() } })} />
-                      ) : item ? pack(item) : ''}</td>
+                      <td>{l.new_item
+                        ? <input value={l.new_item.unit} placeholder="BOX" title="Packaging: what is counted and labelled — BOX, CASE, BAG…" list="receive-packaging" style={{ width: 80 }}
+                            onChange={(e) => setLine(n, { new_item: { ...l.new_item!, unit: e.target.value.toUpperCase() } })} />
+                        : packaging(item)}</td>
+                      <td>{l.new_item
+                        ? <input value={l.new_item.content} placeholder="e.g. 60 PAK" title="Item pack: what one packaging holds" style={{ width: 100 }}
+                            onChange={(e) => setLine(n, { new_item: { ...l.new_item!, content: e.target.value.toUpperCase() } })} />
+                        : pack(item)}</td>
                       <td className="n">
                         <NumberInput decimals={2} value={l.mrp} onChange={(v) => setLine(n, { mrp: v })} />
                         {item && l.mrp && !item.skus.some((s: any) => s.mrp === Number(l.mrp)) && <div><span className="tag warn">new MRP</span></div>}
@@ -183,6 +186,7 @@ export function Receive() {
                 })}
               </tbody>
             </table>
+            <datalist id="receive-packaging">{['BOX', 'CASE', 'BAG', 'BUNDLE', 'TRAY', 'JAR', 'PACKET'].map((u) => <option key={u} value={u} />)}</datalist>
           </div>
         )}
         {truck && truck.parts.length > 0 && (
