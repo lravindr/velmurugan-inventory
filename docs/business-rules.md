@@ -144,7 +144,7 @@
 | Generate Delivery Note and invoice (own orders) | ✓ | | ✓ | | |
 | Load a Delivery Note: scan, reduce/remove, confirm | ✓ | | | | ✓ |
 | View invoices (Invoices screen) | ✓ | ✓ | | | ✓ |
-| Take returns (scan; print that Return invoice the same day) | ✓ | | | ✓ | |
+| Take returns (typed quantities; print that Return invoice the same day) | ✓ | | | ✓ | |
 | Return invoices list (see, print, pay) | ✓ | ✓ | | | |
 | Reports | all | all but commission | | | |
 | Commission report | ✓ | | | | |
@@ -160,10 +160,9 @@ All cells confirmed by the product owner (Dec 2026).
     created; printed on the load sheet and invoices).
 16. **Returns are simple: returned goods are always bad** (product owner, Dec 2026). The
     Receiving Agent handles them in one step, with no admin sign-off: find the store's invoice
-    on the Returns page (they have no Invoices screen), **scan every returned unit** (the batch
-    barcode, one scan = one unit; a unit must be of a batch that went out on that invoice, up
-    to what was invoiced less earlier returns), count any unit whose label is missing by item,
-    and confirm. Every returned unit is **written off** — nothing goes back to stock — and a
+    on the Returns page (they have no Invoices screen), **type how many units of each item came
+    back** — returns are never scanned — up to what was invoiced less earlier returns, and
+    confirm. Returned goods are **written off** — nothing goes back to stock — and a
     numbered **Return invoice** (R24) is created at once at the invoice rates. The agent prints
     it and hands it to the **Admin, who pays** the store in cash (outside the system). Only the
     Admin and Super Admin see the list of Return invoices; the agent can open just the one they
@@ -228,11 +227,10 @@ All cells confirmed by the product owner (Dec 2026).
     packaging and item pack, and the batch barcode (e.g. **1000123**) — with no "7 of 40"
     counter. Units of the same item + MRP + expiry joining from a later part of the same
     truck get the same barcode. **One scan is one unit, and every read counts**: loading
-    takes one more of that batch's units off the shelf per scan, up to what is planned; a
-    returned unit must be of a batch that went out on that store's invoice. The system still
+    takes one more of that batch's units off the shelf per scan, up to what is planned (returns
+    are typed in, not scanned, R16). The system still
     tracks each unit internally (in the warehouse, on a truck, delivered, written off).
-    **Old labels** printed with per-unit codes (e.g. 1000123-07) are refused when loading or
-    receiving returns; the Super Admin scans them under **Dashboard › Write off old stock**,
+    **Old labels** printed with per-unit codes (e.g. 1000123-07) are refused when loading; the Super Admin scans them under **Dashboard › Write off old stock**,
     and each scan writes that one unit off.
 30. **Expiry (month/year) is mandatory** for every batch, picked from a list of this month
     up to 24 months ahead: food products don't keep longer, so a later month is refused as a

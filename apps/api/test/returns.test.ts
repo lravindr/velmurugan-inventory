@@ -28,67 +28,58 @@ async function invoiced(qty = 6) {
   const v = (await t.get(`/invoices/${inv.id}`, t.adminToken)).body;
   return { f, v, line: v.lines[0] };
 }
-const ret = (invoiceId: number, scans: string[], noLabel: { invoice_line_id: number; qty: number }[] = [], token = wh.token) =>
-  t.post('/returns', token, { invoice_id: invoiceId, scans, no_label: noLabel });
-const times = (code: string, n: number) => Array.from({ length: n }, () => code);
+/** A return of `qty` units of the invoice's first line (or of several lines). */
+const ret = (invoiceId: number, lines: { invoice_line_id: number; qty: number }[], token = wh.token) =>
+  t.post('/returns', token, { invoice_id: invoiceId, lines });
 const units = async (batchId: number, status: string) =>
   Number((await t.sql('SELECT count(*)::int AS n FROM box WHERE batch_id = $1 AND status = $2', [batchId, status]))[0].n);
 
-describe('a return, in one step (R16): returned goods are bad and written off; a return invoice is paid in cash', () => {
-  it('scanned units are written off and a numbered return invoice is created at the invoice rate', async () => {
-    const { f, v } = await invoiced(6);
+describe('a return, in one step (R16): returned goods are bad, typed in (never scanned); a return invoice is paid in cash', () => {
+  it('the typed quantity makes a numbered return invoice at the invoice rate; stock does not change', async () => {
+    const { f, v, line } = await invoiced(6);
     const before = await stock(f.skuId);
-    const r = await ret(v.id, times(f.barcode, 2));
+    const out = await units(f.batchId, 'OUT');
+    const r = await ret(v.id, [{ invoice_line_id: line.id, qty: 2 }]);
     assert.equal(r.status, 200, JSON.stringify(r.body));
     assert.match(r.body.return_no, new RegExp(`^VA/RET/${currentFy()}/\\d{5}$`));
     assert.equal(r.body.total, 2 * 1950);
     assert.deepEqual(await stock(f.skuId), before, 'bad goods never come back into stock');
-    assert.equal(await units(f.batchId, 'WRITTEN_OFF'), 2);
+    assert.equal(await units(f.batchId, 'OUT'), out, 'no unit labels are touched');
     const doc = (await t.get(`/credit-notes/${r.body.id}`, t.adminToken)).body;
     assert.deepEqual([doc.status, doc.cn_no, doc.lines[0].received_qty, Number(doc.total)], ['RECEIVED', r.body.return_no, 2, 3900]);
     assert.equal((await t.get(`/invoices/${v.id}`, t.adminToken)).body.lines[0].returned_qty, 2);
     assert.equal((await t.get('/integrity', t.adminToken)).body.length, 0);
   });
 
-  it('units whose label is missing are counted by item', async () => {
-    const { f, v, line } = await invoiced(4);
-    const r = await ret(v.id, [f.barcode], [{ invoice_line_id: line.id, qty: 2 }]);
-    assert.equal(r.status, 200, JSON.stringify(r.body));
-    assert.equal(r.body.total, 3 * 1950);
-  });
-
-  it('never more than invoiced minus already returned', async () => {
-    const { f, v, line } = await invoiced(3);
-    assert.equal((await ret(v.id, times(f.barcode, 2))).status, 200);
-    const again = await ret(v.id, times(f.barcode, 2));
+  it('never more than invoiced minus already returned, and at least one unit', async () => {
+    const { v, line } = await invoiced(3);
+    assert.equal((await ret(v.id, [{ invoice_line_id: line.id, qty: 2 }])).status, 200);
+    const again = await ret(v.id, [{ invoice_line_id: line.id, qty: 2 }]);
     assert.equal(again.status, 400);
-    assert.match(again.body.error, /no more units/);
-    assert.equal((await ret(v.id, [], [{ invoice_line_id: line.id, qty: 2 }])).status, 400);
-    assert.equal((await ret(v.id, [], [{ invoice_line_id: line.id, qty: 1 }])).status, 200, 'the last one');
+    assert.match(again.body.error, /only 1 more unit/);
+    assert.equal((await ret(v.id, [{ invoice_line_id: line.id, qty: 1 }, { invoice_line_id: line.id, qty: 1 }])).status, 400, 'the same item twice adds up');
+    assert.equal((await ret(v.id, [{ invoice_line_id: line.id, qty: 1 }])).status, 200, 'the last one');
     assert.equal((await ret(v.id, [])).status, 400, 'at least one unit');
+    assert.equal((await ret(v.id, [{ invoice_line_id: line.id, qty: 0 }])).status, 400);
   });
 
-  it('only items and batches of that invoice; old labels and unknown codes are refused', async () => {
+  it('only items of that invoice, and scans are no longer accepted', async () => {
     const one = await invoiced(2);
     const two = await invoiced(2);
-    const other = await ret(one.v.id, [two.f.barcode]);
+    const other = await ret(one.v.id, [{ invoice_line_id: two.line.id, qty: 1 }]);
     assert.equal(other.status, 400);
-    assert.match(other.body.error, /not an item on this invoice/);
-    const [old] = await t.boxCodes(one.f.barcode, 'OUT');
-    const oldLabel = await ret(one.v.id, [old]);
-    assert.equal(oldLabel.status, 409);
-    assert.match(oldLabel.body.error, /old label/);
-    assert.equal((await ret(one.v.id, ['99999999'])).status, 400);
-    assert.equal(await units(one.f.batchId, 'WRITTEN_OFF'), 0, 'a refused return changes nothing');
+    assert.match(other.body.error, /not on this invoice/);
+    assert.equal((await t.post('/returns', wh.token, { invoice_id: one.v.id, scans: [one.f.barcode] })).status, 400);
   });
 
   it('the Receiving Agent takes returns and gets that Return invoice to print; only the Admin and Super Admin see the list (to pay)', async () => {
-    const { f, v } = await invoiced(2);
+    const { v, line } = await invoiced(2);
+    const one = [{ invoice_line_id: line.id, qty: 1 }];
     for (const kind of ['ADMIN', 'DELIVERY', 'REP'] as const) {
       const u = await t.makeUser(kind);
-      assert.equal((await ret(v.id, [f.barcode], [], u.token)).status, 403, kind);
+      assert.equal((await ret(v.id, one, u.token)).status, 403, kind);
     }
-    const id = (await ret(v.id, [f.barcode])).body.id;
+    const id = (await ret(v.id, one)).body.id;
     assert.equal((await t.get('/credit-notes', wh.token)).status, 403, 'no list for the agent');
     assert.equal((await t.get(`/credit-notes/${id}`, wh.token)).status, 200, 'but the one just taken, to print');
     await t.sql("UPDATE credit_note SET cn_date = cn_date - 1 WHERE id = $1", [id]);
@@ -105,8 +96,8 @@ describe('a return, in one step (R16): returned goods are bad and written off; a
 
 describe('archived stores (R41a)', () => {
   it('once archived, the store is in no view: stores, orders, invoices, returns or reports', async () => {
-    const { f, v } = await invoiced(3);
-    const id = (await ret(v.id, [f.barcode])).body.id;
+    const { v, line } = await invoiced(3);
+    const id = (await ret(v.id, [{ invoice_line_id: line.id, qty: 1 }])).body.id;
     const storeId = (await t.sql('SELECT store_id FROM invoice WHERE id = $1', [v.id]))[0].store_id;
     const [st] = await t.sql('SELECT name FROM store WHERE id = $1', [storeId]);
     assert.equal((await t.post(`/stores/${storeId}/archive`, t.adminToken, { reason: 'CLOSED' })).status, 200);
