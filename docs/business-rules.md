@@ -66,7 +66,7 @@
     - **Sales Rep** (sometimes called "Sales Admin"): talks to customers, takes orders and adds new stores (R41);
       sees only their own orders. Generates each order's **Delivery Note** and, once the
       Delivery Agent confirms it, its **invoice** (R3). No Dashboard, Rate Update or Reports —
-      they start on Orders, and see their own orders' invoices. Their Inventory page lists only what they can order now: free boxes of
+      they start on Orders, and see their own orders' invoices. Their Inventory page lists only what they can order now: free units of
       rated, active items (company, group, item, unit, MRP, available). Paid commission on volume — worked out outside the system from the
       Super Admin's commission report (R38a).
     - **Receiving Agent:** receives and labels trucks; every receipt's prices wait for a
@@ -110,9 +110,9 @@
 11c. **Fixed once created.** A manufacturer's name can't be changed (it can be made
     inactive), and an item's manufacturer can't change. An MRP exists only once stock with
     that MRP has been received; it can't be added ahead of stock. Item name, unit, content,
-    minimum stock and active are edited by the Super Admin on the Products page.
+    minimum stock and active are edited by the Super Admin on the Inventory page (Edit on the product row).
 11d. **Item grouping is the Admins' job.** Admins and Super Admins set, change or clear an
-    item's group at any time, for one item or many at once (Products page), with no approval.
+    item's group at any time, for one item or many at once (Inventory page: tick the rows, then Set group), with no approval.
     Nobody else can: a new item from Receive arrives without a group. Groups are optional.
     The 1,065 automatic word-based groups were cleared on 12 Dec 2026 (backup kept) so
     Admins group everything themselves.

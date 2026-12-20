@@ -1,11 +1,21 @@
 import { useState, type FormEvent } from 'react';
 import { api, fmtDate, fmtDateTime, money, num, qs, useLoad, pack, packaging } from '../api';
 import { Empty, ErrorBox, GroupSelect, Loading, Modal, NumberInput, Section, useAction, useAuth, useCan } from '../components';
+import { ItemForm, Manufacturers, SetGroup } from './Items';
 
 export function Stock() {
-  // A Sales Rep sees only what they can order now (free boxes of active items), without the stock-keeping detail.
+  // One Inventory tab, shown per persona. A Sales Rep sees only what they can order now (free units of active items),
+  // without the stock-keeping detail. An Admin / Super Admin also keeps the products here: group, min stock, edit,
+  // tick-to-group and the manufacturers list.
   const { me } = useAuth();
+  const can = useCan();
   const repView = me.user.role === 'SALES_REP';
+  const grouping = !repView && can('items.group');
+  const editable = !repView && can('items.manage');
+  const [ungrouped, setUngrouped] = useState(false);
+  const [picked, setPicked] = useState<Set<number>>(new Set());
+  const [editing, setEditing] = useState<any>(null);
+  const [showMfs, setShowMfs] = useState(false);
   const [manufacturerId, setManufacturerId] = useState('');
   const [group, setGroup] = useState('');
   const [q, setQ] = useState('');
@@ -16,8 +26,15 @@ export function Stock() {
   const lookup = useAction();
 
   const { data: manufacturers } = useLoad(() => api('/manufacturers'), []);
-  const { data: stock, loading, error } = useLoad(
-    () => api(`/stock${qs({ manufacturer_id: manufacturerId, item_group: group, q, in_stock: inStock })}`), [manufacturerId, group, q, inStock]);
+  const { data: stock, loading, error, reload } = useLoad(
+    () => api(`/stock${qs({ manufacturer_id: manufacturerId, item_group: ungrouped ? '' : group, q, in_stock: inStock, ungrouped })}`),
+    [manufacturerId, group, q, inStock, ungrouped]);
+  const reloadAll = () => { reload(); setPicked(new Set()); };
+  // Groups belong to items, so ticking any MRP of an item ticks the item.
+  const itemIds: number[] = [...new Set<number>((stock ?? []).map((s: any) => s.item_id))];
+  const allPicked = itemIds.length > 0 && itemIds.every((id) => picked.has(id));
+  const toggle = (id: number) => setPicked((p) => { const n = new Set(p); n.has(id) ? n.delete(id) : n.add(id); return n; });
+  const stop = (e: any) => e.stopPropagation();
 
   const findBarcode = async (e: FormEvent) => {
     e.preventDefault();
@@ -28,41 +45,56 @@ export function Stock() {
   return (
     <>
       <Section title="Inventory · by product (item + MRP)" actions={
-        <form onSubmit={findBarcode} className="row">
-          <input placeholder="Scan / type barcode" value={barcode} onChange={(e) => setBarcode(e.target.value)} />
-          <button type="submit" disabled={!barcode}>Find</button>
-        </form>}>
+        <div className="row">
+          {grouping && <button type="button" className="small secondary" onClick={() => setShowMfs(true)}>Manufacturers</button>}
+          <form onSubmit={findBarcode} className="row">
+            <input placeholder="Scan / type barcode" value={barcode} onChange={(e) => setBarcode(e.target.value)} />
+            <button type="submit" disabled={!barcode}>Find</button>
+          </form>
+        </div>}>
         <ErrorBox error={lookup.error} />
         <div className="toolbar">
           <select value={manufacturerId} onChange={(e) => setManufacturerId(e.target.value)}>
             <option value="">All manufacturers</option>
             {manufacturers?.map((m: any) => <option key={m.id} value={m.id}>{m.name}</option>)}
           </select>
-          <GroupSelect manufacturerId={manufacturerId} value={group} onChange={setGroup} />
+          {!ungrouped && <GroupSelect manufacturerId={manufacturerId} value={group} onChange={setGroup} />}
           <input placeholder="Search item" value={q} onChange={(e) => setQ(e.target.value)} />
           {!repView && <label className="row"><input type="checkbox" checked={inStock} onChange={(e) => setInStock(e.target.checked)} /> Only with stock</label>}
+          {grouping && <label className="row"><input type="checkbox" checked={ungrouped} onChange={(e) => { setUngrouped(e.target.checked); setPicked(new Set()); }} /> Ungrouped only</label>}
           <span className="grow" />
           <span className="muted">{repView ? 'Items you can order now: units free to reserve.' : 'Available = Physical − Reserved. Physical leaves out expired units and units waiting for price approval.'}</span>
         </div>
+        {grouping && <SetGroup ids={[...picked]} manufacturerId={manufacturerId ? Number(manufacturerId) : null} onDone={reloadAll} />}
         <Loading loading={loading && !stock} error={error} />
         {stock && (stock.length === 0 ? <Empty /> : (
           <div className="table-wrap">
             <table className="grid">
               <thead><tr>
-                <th>Company</th><th>Group</th><th>Item</th><th>Unit</th><th className="n">MRP</th>
+                {grouping && <th><input type="checkbox" checked={allPicked} aria-label="Select all"
+                  onChange={() => setPicked(allPicked ? new Set() : new Set(itemIds))} /></th>}
+                <th>Company</th><th>Group</th><th>Item</th><th>Packaging</th><th>Unit</th><th className="n">MRP</th>
                 {!repView && <><th>Rates</th><th className="n">Physical</th><th className="n">Reserved</th></>}<th className="n">Available</th>
                 {!repView && <th className="n" title="Received and labelled, waiting for the Super Admin to approve the prices">Waiting approval</th>}
                 {!repView && <th className="n">Expired</th>}
+                {!repView && <th className="n">Min stock</th>}
+                {editable && <th />}
               </tr></thead>
               <tbody>
                 {stock.map((s: any) => (
-                  <tr key={s.sku_id} className={repView ? '' : 'click' + (s.low_stock ? ' pending' : '')} onClick={() => !repView && setSkuId(s.sku_id)}>
+                  <tr key={s.sku_id} className={repView ? '' : 'click' + (s.low_stock ? ' pending' : '') + (picked.has(s.item_id) ? ' ok' : '')
+                    + (s.active && s.manufacturer_active ? '' : ' inactive')} onClick={() => !repView && setSkuId(s.sku_id)}>
+                    {grouping && <td onClick={stop}><input type="checkbox" checked={picked.has(s.item_id)} onChange={() => toggle(s.item_id)} aria-label={`Select ${s.item}`} /></td>}
                     <td>{s.manufacturer}</td><td>{s.item_group}</td><td>{s.item}</td><td>{packaging(s)}</td><td>{pack(s)}</td><td className="n">{num(s.mrp)}</td>
                     {!repView && <><td>{s.rated ? <span className="tag ok">set</span> : <span className="tag warn">not set</span>}</td>
                     <td className="n">{num(s.physical_qty)}</td><td className="n">{num(s.reserved_qty)}</td></>}
                     <td className="n"><b>{num(s.available_qty)}</b>{!repView && s.low_stock && <span className="tag warn" style={{ marginLeft: 4 }}>low</span>}</td>
                     {!repView && <td className="n">{s.pending_qty ? <span className="tag warn">{num(s.pending_qty)}</span> : ''}</td>}
                     {!repView && <td className="n">{s.expired_qty ? num(s.expired_qty) : ''}</td>}
+                    {!repView && <td className="n">{s.min_stock ?? ''}</td>}
+                    {editable && <td onClick={stop}><button className="small secondary"
+                      onClick={() => setEditing({ id: s.item_id, manufacturer_id: s.manufacturer_id, name: s.item, unit: s.unit, content: s.content,
+                        item_group: s.item_group ?? '', min_stock: s.min_stock, active: s.active })}>Edit</button></td>}
                   </tr>
                 ))}
               </tbody>
@@ -70,6 +102,9 @@ export function Stock() {
           </div>
         ))}
       </Section>
+      {editing && <ItemForm item={editing} manufacturers={[{ id: editing.manufacturer_id, name: stock?.find((x: any) => x.item_id === editing.id)?.manufacturer }]}
+        onClose={() => setEditing(null)} onSaved={() => { setEditing(null); reloadAll(); }} />}
+      {showMfs && <Manufacturers onClose={() => setShowMfs(false)} onChanged={reloadAll} />}
       {skuId && <SkuBatches skuId={skuId} onClose={() => setSkuId(null)} onLedger={setLedgerBatchId} />}
       {ledgerBatchId && <BatchLedger batchId={ledgerBatchId} onClose={() => setLedgerBatchId(null)} />}
     </>

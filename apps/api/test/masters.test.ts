@@ -287,6 +287,11 @@ describe('items and rates (R1 ≥ R2 ≥ R3)', () => {
     const all = (await t.get(`/items?manufacturer_id=${manufacturerId}&ungrouped=false`, admin.token)).body.map((i: any) => i.id);
     assert.ok(all.includes(itemId) && all.includes(other), '"false" means false');
     assert.equal((await t.get('/items?ungrouped=maybe', admin.token)).status, 400);
+    // The Inventory page (one tab for stock and products) filters the same way and carries what Edit needs.
+    await t.receive(t.adminToken, manufacturerId, [{ item_id: itemId, mrp: 40, expiry: month(10), qty: 1 }, { item_id: other, mrp: 40, expiry: month(10), qty: 1 }]);
+    const inv = (await t.get(`/stock?manufacturer_id=${manufacturerId}&ungrouped=true`, admin.token)).body;
+    assert.deepEqual([...new Set(inv.map((s: any) => s.item_id))], [itemId], 'only the ungrouped item');
+    assert.ok('min_stock' in inv[0] && inv[0].active === true && inv[0].manufacturer_id === manufacturerId);
     for (const kind of ['RECEIVING', 'DELIVERY', 'REP'] as const) {
       assert.equal((await set((await t.makeUser(kind)).token, [itemId], 'Nope')).status, 403, kind);
     }
