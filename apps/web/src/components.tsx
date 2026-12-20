@@ -29,8 +29,6 @@ function useMedia(query: string) {
 }
 /** True on phone-width screens, where reps use the app (pages switch tables for cards). */
 export const useIsPhone = () => useMedia('(max-width: 700px)');
-/** True on tablet-width screens and smaller (Receive switches its lines to cards). */
-export const useIsTablet = () => useMedia('(max-width: 1024px)');
 
 export const useCan = () => {
   const { me } = useAuth();

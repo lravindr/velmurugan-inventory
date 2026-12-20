@@ -216,7 +216,7 @@ button.plus { width: 30px; height: 30px; padding: 0; border-radius: 50%; font-si
 .item-pick { gap: 6px; flex-wrap: nowrap; }
 .item-pick select { width: 240px; }
 .new-item { display: flex; flex-direction: column; gap: 4px; width: 260px; }
-.recv-cards { margin-top: 14px; display: flex; flex-direction: column; gap: 10px; }
+.recv-cards { margin-top: 14px; display: flex; flex-direction: column; gap: 10px; max-width: 900px; }
 .recv-card { border: 1px solid #ddd; border-left: 5px solid var(--yellow); border-radius: 8px; background: #fff; padding: 10px 12px 12px; }
 .recv-card.new { border-left-color: #f0a000; background: #fffdf3; }
 .recv-card.empty { border: 2px dashed #ccc; background: #fafafa; }

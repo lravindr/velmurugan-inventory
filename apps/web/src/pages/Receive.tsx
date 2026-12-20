@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api, fmtDate, num, qs, todayIso, useLoad, pack, packaging } from '../api';
-import { Empty, ErrorBox, ItemPackInput, Loading, NumberInput, PackagingSelect, Section, splitPack, useAction, useAuth, useCan, useIsTablet, useItemUnits } from '../components';
+import { Empty, ErrorBox, ItemPackInput, Loading, NumberInput, PackagingSelect, Section, splitPack, useAction, useAuth, useCan, useItemUnits } from '../components';
 
 interface NewItem { name: string; unit: string; content: string; item_group: string }
 interface Line { item_id: string; new_item: NewItem | null; mrp: string; expiry: string; qty: string }
@@ -53,23 +53,17 @@ export function Receive() {
     () => (manufacturerId && !isNewMfr ? api(`/items${qs({ manufacturer_id: manufacturerId })}`) : Promise.resolve([])), [manufacturerId]);
   const receipts = useLoad(() => api('/receipts'), []);
   const waiting = useLoad(() => api('/receipt-requests'), []);
-  const tablet = useIsTablet();
-  const wide = tablet;   // on cards the item list has the full width: show the unit in every choice
-  // Every active item + MRP is its own choice: "name · unit · ₹MRP" on cards; in the narrower laptop table just
-  // "name · ₹MRP" (packaging and unit have their own columns), with the unit only where the same name and MRP repeat. An item never received yet (no MRP)
+  // Every active item + MRP is its own choice, shown as "name · unit · ₹MRP". An item never received yet (no MRP)
   // is picked by name and its MRP typed.
   const products: { value: string; label: string }[] = useMemo(() => {
     const list = ((items ?? []) as any[]).filter((i) => i.active).flatMap((i) => (i.skus?.length
       ? [...i.skus].sort((a: any, b: any) => a.mrp - b.mrp).map((k: any) => ({ i, mrp: Number(k.mrp) }))
       : [{ i, mrp: null as number | null }]));
-    const key = (x: { i: any; mrp: number | null }) => `${x.i.name.trim().toUpperCase()}|${x.mrp}`;
-    const seen = new Map<string, number>();
-    list.forEach((x) => seen.set(key(x), (seen.get(key(x)) ?? 0) + 1));
     return list.map((x) => ({
       value: `${x.i.id}|${x.mrp ?? ''}`,
-      label: [x.i.name, wide || seen.get(key(x))! > 1 ? pack(x.i) : '', x.mrp !== null ? `₹${num(x.mrp)}` : ''].filter(Boolean).join(' · '),
+      label: [x.i.name, pack(x.i), x.mrp !== null ? `₹${num(x.mrp)}` : ''].filter(Boolean).join(' · '),
     }));
-  }, [items, wide]);
+  }, [items]);
   const itemById = useMemo(() => new Map((items ?? []).map((i: any) => [String(i.id), i])), [items]);
 
   // Filling in the last line opens an empty one below it, so there's no "add line" button.
@@ -84,7 +78,7 @@ export function Receive() {
   const item = (l: Line): any => itemById.get(l.item_id);
   // An item never received yet has no MRP to pick: it's typed, as for a new item.
   const needsMrp = (l: Line) => !!l.new_item || (!!item(l) && !item(l).skus?.length);
-  /** The inputs of one receipt line, laid out as a table row on a laptop and as a card on a tablet or phone. */
+  /** The inputs of one receipt line, laid out as a card. */
   const lineFields = (l: Line, n: number) => ({
     item: l.new_item ? (
       <div className="new-item">
@@ -116,7 +110,7 @@ export function Receive() {
     ),
     qty: <NumberInput value={l.qty} onChange={(v) => setLine(n, { qty: v })} />,
     remove: lines.length > 1 && (n < lines.length - 1 || started(l))
-      ? <button className="small danger remove" title="Remove this line" onClick={() => setLines((ls) => ls.filter((_, i) => i !== n))}>{tablet ? '✕' : 'Remove'}</button>
+      ? <button className="small danger remove" title="Remove this line" onClick={() => setLines((ls) => ls.filter((_, i) => i !== n))}>✕</button>
       : null,
   });
   const totalBoxes = lines.reduce((s, l) => s + (Number(l.qty) || 0), 0);
@@ -194,8 +188,8 @@ export function Receive() {
           <label>Invoice date</label><input type="date" value={supInvDate} max={date || todayIso()} disabled={!!truckId} onChange={(e) => setSupInvDate(e.target.value)} />
         </div>
 
-        {manufacturerId && (tablet ? (
-          // Tablet and phone: one card per line (item on top, then the fixed or new-item details, then expiry and qty).
+        {manufacturerId && (
+          // One card per line on every screen (item on top, then the fixed or new-item details, then expiry and qty).
           <div className="recv-cards">
             {lines.map((l, n) => {
               const f = lineFields(l, n);
@@ -226,28 +220,7 @@ export function Receive() {
               );
             })}
           </div>
-        ) : (
-          <div className="table-wrap" style={{ marginTop: 14 }}>
-            <table className="grid">
-              <thead><tr>
-                <th>#</th><th>Item</th><th>Packaging</th><th>Unit</th><th className="n">MRP</th><th>Expiry (month)</th><th className="n">Qty</th><th />
-              </tr></thead>
-              <tbody>
-                {lines.map((l, n) => {
-                  const f = lineFields(l, n);
-                  return (
-                    <tr key={n}>
-                      <td>{n + 1}</td><td>{f.item}</td>
-                      <td>{l.new_item ? f.packaging : packaging(item(l))}</td>
-                      <td>{l.new_item ? f.unit : pack(item(l))}</td>
-                      <td className="n">{f.mrp}</td><td>{f.expiry}</td><td className="n">{f.qty}</td><td>{f.remove}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        ))}
+        )}
         {truck && truck.parts.length > 0 && (
           <div className="table-wrap" style={{ marginTop: 10 }}>
             <table className="grid">
