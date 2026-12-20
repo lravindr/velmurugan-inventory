@@ -5,9 +5,9 @@ export type Cap =
   | 'users.manage' | 'settings.manage'
   | 'items.view' | 'items.manage' | 'rates.view' | 'rates.manage' | 'rates.propose' | 'items.group'
   | 'stores.view' | 'stores.manage' | 'stores.add'
-  | 'stock.view' | 'stock.receive' | 'stock.adjust' | 'cost.view'
+  | 'stock.view' | 'stock.receive' | 'stock.adjust'
   | 'orders.create' | 'orders.all' | 'orders.manage' | 'dispatch.plan' | 'dispatch.scan' | 'invoices.view'
-  | 'returns.record' | 'returns.receive' | 'reports.view' | 'reports.stock' | 'reports.commission' | 'dashboard.view';
+  | 'returns.record' | 'returns.receive' | 'returns.view' | 'reports.view' | 'reports.stock' | 'reports.commission' | 'dashboard.view';
 
 export interface Me {
   user: { id: number; full_name: string; username: string; role: string };
@@ -16,18 +16,19 @@ export interface Me {
 
 export const AuthContext = createContext<{ me: Me; logout: () => void }>(null!);
 export const useAuth = () => useContext(AuthContext);
-/** True on phone-width screens, where reps use the app (pages switch tables for cards). */
-export function useIsPhone() {
-  const query = '(max-width: 700px)';
-  const [phone, setPhone] = useState(() => window.matchMedia(query).matches);
+/** Follows a CSS media query, e.g. '(max-width: 700px)'. */
+function useMedia(query: string) {
+  const [on, setOn] = useState(() => window.matchMedia(query).matches);
   useEffect(() => {
     const m = window.matchMedia(query);
-    const onChange = () => setPhone(m.matches);
+    const onChange = () => setOn(m.matches);
     m.addEventListener('change', onChange);
     return () => m.removeEventListener('change', onChange);
-  }, []);
-  return phone;
+  }, [query]);
+  return on;
 }
+/** True on phone-width screens, where reps use the app (pages switch tables for cards). */
+export const useIsPhone = () => useMedia('(max-width: 700px)');
 
 export const useCan = () => {
   const { me } = useAuth();
@@ -148,7 +149,7 @@ export const ROLE_HELP: Record<string, string> = {
   SUPER_ADMIN: 'Everything: users, settings, rates, all approvals, write-offs, commission report.',
   ADMIN: 'Orders, stores, price proposals, item grouping, reports.',
   SALES_REP: 'Talks to customers and takes orders; sees only their own.',
-  RECEIVING_AGENT: 'Receives trucks with cost (approved by a Super Admin) and handles returns.',
+  RECEIVING_AGENT: 'Receives and labels trucks (prices approved by a Super Admin) and handles returns.',
   DELIVERY_AGENT: 'Plans the truck, loads it by barcode, closes it into invoices.',
 };
 
@@ -202,7 +203,7 @@ export function ItemPackInput({ value, onChange, units }: { value: string; onCha
   const { count, unit } = splitPack(value);
   return (
     <span className="row" style={{ gap: 4, flexWrap: 'nowrap' }}>
-      <NumberInput value={count} onChange={(c) => onChange(joinPack(c, unit))} placeholder="60" aria-label="How many in one packaging" style={{ width: 52 }} />
+      <NumberInput value={count} onChange={(c) => onChange(joinPack(c, unit))} aria-label="How many in one packaging" style={{ width: 52 }} />
       <UnitSelect value={unit} options={units.pack} onChange={(u) => onChange(joinPack(count, u))} label="Unit" width={82} />
     </span>
   );

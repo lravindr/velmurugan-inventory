@@ -75,7 +75,7 @@ describe('receiving stock', () => {
   it('refuses future dates, bad expiry formats, zero quantities and missing vehicle numbers', async () => {
     const line = { item_id: item, mrp: 150, expiry: month(6), qty: 1 };
     const tomorrow = new Date(Date.now() + 5.5 * 3600_000 + 86400_000).toISOString().slice(0, 10);
-    const post = (body: object) => t.post('/receipts', t.adminToken, { receipt_date: today(), manufacturer_id: mfr, vehicle_no: 'TN01', lines: [line], ...body });
+    const post = (body: object) => t.post('/receipts', t.adminToken, { receipt_date: today(), supplier_invoice_no: 'SUP-1', supplier_invoice_date: today(), manufacturer_id: mfr, vehicle_no: 'TN01', lines: [line], ...body });
     assert.equal((await post({ receipt_date: tomorrow })).status, 400);
     assert.equal((await post({ lines: [{ ...line, expiry: '06/2027' }] })).status, 400);
     assert.equal((await post({ lines: [{ ...line, expiry: '2027-13' }] })).status, 400);
@@ -83,6 +83,12 @@ describe('receiving stock', () => {
     assert.equal((await post({ lines: [{ ...line, qty: 1.5 }] })).status, 400);
     assert.equal((await post({ lines: [] })).status, 400);
     assert.equal((await post({ vehicle_no: '' })).status, 400);
+    // The supplier invoice number and date are mandatory.
+    for (const missing of [{ supplier_invoice_no: '' }, { supplier_invoice_no: undefined }, { supplier_invoice_date: undefined }, { supplier_invoice_date: null }]) {
+      const r = await post(missing);
+      assert.equal(r.status, 400, JSON.stringify(missing));
+      assert.match(r.body.error, /supplier invoice/);
+    }
   });
 
   it('refuses an item from a different manufacturer', async () => {
@@ -95,12 +101,12 @@ describe('receiving stock', () => {
   it('stores vehicle in capitals and optional supplier invoice details', async () => {
     const r = await t.post('/receipts', t.adminToken, {
       receipt_date: today(), manufacturer_id: mfr, vehicle_no: 'tn07w5177', supplier_invoice_no: 'INV-88', supplier_invoice_date: today(),
-      lines: [{ item_id: item, mrp: 150, expiry: month(6), qty: 3, cost_per_box: 1200.5 }],
+      lines: [{ item_id: item, mrp: 150, expiry: month(6), qty: 3 }],
     });
     const d = await t.get(`/receipts/${r.body.id}`, t.adminToken);
     assert.equal(d.body.vehicle_no, 'TN07W5177');
     assert.equal(d.body.supplier_invoice_no, 'INV-88');
-    assert.equal(d.body.batches[0].cost_per_box, 1200.5);
+    assert.ok(!('cost_per_box' in d.body.batches[0]), 'no cost (R19)');
     assert.equal(d.body.batches[0].expiry, month(6).split('-').reverse().join('/'));
   });
 

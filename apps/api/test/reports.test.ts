@@ -20,7 +20,6 @@ before(async () => {
   admin = await t.makeUser('ADMIN');
   del = await t.makeUser('DELIVERY');
   f = await t.stockedItem(20);
-  await t.sql('UPDATE batch SET cost_per_box = 1500 WHERE id = $1', [f.batchId]);
   const { storeId, districtId } = await t.makeStore(2, 'SALEM');
   await t.sql("UPDATE store SET distance = 'FAR' WHERE id = $1", [storeId]);
   const o = await t.placeOrder(rep2.token, storeId, [{ sku_id: f.skuId, qty: 6 }]);
@@ -30,9 +29,7 @@ before(async () => {
   const inv = (await t.post(`/loads/${load}/close`, del.token)).body.invoices[0];
   invoiceNo = inv.invoice_no;
   const v = (await t.get(`/invoices/${inv.id}`, del.token)).body;
-  const cn = (await t.post('/credit-notes', wh.token, { invoice_id: v.id, lines: [{ invoice_line_id: v.lines[0].id, qty: 2 }] })).body.id;
-  const rl = (await t.get(`/credit-notes/${cn}`, wh.token)).body.lines[0].id;
-  await t.post(`/credit-notes/${cn}/receive`, wh.token, { entries: await t.boxEntries([{ return_line_id: rl, barcode: f.barcode, condition: 'GOOD', qty: 2 }]) });
+  await t.post('/returns', wh.token, { invoice_id: v.id, scans: [f.barcode, f.barcode] });
 });
 after(async () => { await t.close(); });
 
@@ -53,7 +50,7 @@ describe('reports', () => {
 
   it('every report runs for a Super Admin and returns columns and rows', async () => {
     const all = await ids(t.adminToken);
-    assert.equal(all.length, 18);
+    assert.equal(all.length, 16);
     for (const id of all) {
       for (const query of ['', '?group_by=item', '?group_by=month', '?from=2020-01-01&to=2099-12-31&q=x']) {
         const r = await run(id, t.adminToken, query);
@@ -70,7 +67,8 @@ describe('reports', () => {
       assert.equal((await run('rep-orders-by-month', u.token)).status, 403);
     }
     const sa = await ids(admin.token);
-    assert.ok(sa.includes('sales') && sa.includes('stock-value') && sa.includes('margin') && sa.includes('stock-summary') && !sa.includes('loads'));
+    assert.ok(sa.includes('sales') && sa.includes('stock-summary') && !sa.includes('loads'));
+    assert.ok(!sa.includes('stock-value') && !sa.includes('margin'), 'no cost reports (R19)');
     assert.ok(!sa.includes('rep-commission'), 'commission is for the Super Admin only');
     assert.equal((await run('nope')).status, 404);
   });
@@ -83,11 +81,6 @@ describe('reports', () => {
     assert.equal((await run('credit-note-register', admin.token)).body.rows[0].total, 3900);
   });
 
-  it('margin uses the cost of the batch each box came from', async () => {
-    const m = (await run('margin', admin.token)).body.rows[0];
-    assert.deepEqual([m.boxes, m.sales, m.cost, m.margin, m.margin_pct], [6, 11700, 9000, 2700, 23.1]);
-  });
-
   it('admins see every rep or pick one', async () => {
     const theirs = (await run('rep-items-near-far', admin.token, `?rep_id=${rep2.id}`)).body.rows;
     assert.deepEqual([theirs[0].near_qty, theirs[0].far_qty, theirs[0].far_value], [0, 6, 11700]);
@@ -95,10 +88,16 @@ describe('reports', () => {
     assert.equal((await t.get('/reports/reps', rep.token)).status, 403);
   });
 
-  it('stock ledger names the receipt, load and credit note behind each movement', async () => {
+  it('stock ledger names the receipt and load behind each movement; returned (bad) goods never come back in', async () => {
     const rows = (await run('stock-ledger', admin.token, `?q=${f.barcode}`)).body.rows;
-    assert.deepEqual(rows.map((r: any) => r.reason), ['RECEIPT', 'LOAD_OUT', 'RETURN_GOOD', 'RETURN_GOOD'], 'one row per returned box');
+    assert.deepEqual(rows.map((r: any) => r.reason), ['RECEIPT', 'LOAD_OUT']);
     assert.match(rows[1].ref, /LOAD/);
-    assert.match(rows[2].ref, /CN/);
+  });
+
+  it('the commission report leads with what the rep sold net of returns (R38a)', async () => {
+    const r = (await run('rep-commission', t.adminToken)).body;
+    assert.deepEqual(r.columns.slice(5, 7).map((c: any) => c.key), ['net_boxes', 'net_value']);
+    const mine = r.rows.find((x: any) => x.rep && x.invoiced === 6);
+    assert.deepEqual([mine.net_boxes, Number(mine.net_value)], [4, 7800], '6 invoiced − 2 returned');
   });
 });

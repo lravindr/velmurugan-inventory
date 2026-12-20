@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { api, inWords, money, num, useLoad } from '../api';
 import { Empty, Loading, Section, useAction, useCan } from '../components';
-import { NearExpiry } from './NearExpiry';
+import { NearExpiry, WriteOffOldLabels } from './NearExpiry';
 
 export function Dashboard() {
   const can = useCan();
@@ -15,11 +15,8 @@ export function Dashboard() {
     <>
       <Notifications />
       <div className="tiles">
-        <Tile value={num(a.total_boxes)} label="Units in stock (sellable)" to="/stock" />
-        <Tile value={num(a.skus_in_stock)} label="Item + MRP lines in stock" to="/stock" />
-        {a.stock_value !== undefined && <Tile value={'₹' + money(a.stock_value)} label={
-          [inWords(a.stock_value) && `₹${inWords(a.stock_value)}`, 'stock value at cost',
-           a.batches_without_cost ? `(${num(a.batches_without_cost)} batches without cost)` : ''].filter(Boolean).join(' · ')} />}
+        <Tile value={num(a.total_boxes)} label="Units in stock (sellable)" to="/inventory" />
+        <Tile value={num(a.skus_in_stock)} label="Item + MRP lines in stock" to="/inventory" />
         <Tile value={a.near_expiry.length} label={`Batches expiring within ${a.near_expiry_days} days`} warn={a.near_expiry.length > 0}
           anchor={manageExpiry ? 'near-expiry' : undefined} />
         <Tile value={a.low_stock.length} label="Items below minimum stock" warn={a.low_stock.length > 0} />
@@ -34,6 +31,7 @@ export function Dashboard() {
       </div>
 
       {manageExpiry && <NearExpiry onChange={reload} />}
+      {manageExpiry && <WriteOffOldLabels onChange={reload} />}
 
       <div className="grid-half">
         {!manageExpiry && <Section title={`Near expiry (${a.near_expiry_days} days)`} flush>

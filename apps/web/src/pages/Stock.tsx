@@ -27,7 +27,7 @@ export function Stock() {
 
   return (
     <>
-      <Section title="Stock by item and MRP" actions={
+      <Section title="Inventory · by product (item + MRP)" actions={
         <form onSubmit={findBarcode} className="row">
           <input placeholder="Scan / type barcode" value={barcode} onChange={(e) => setBarcode(e.target.value)} />
           <button type="submit" disabled={!barcode}>Find</button>
@@ -79,7 +79,6 @@ export function Stock() {
 function SkuBatches({ skuId, onClose, onLedger }: { skuId: number; onClose: () => void; onLedger: (id: number) => void }) {
   const can = useCan();
   const { data, loading, error, reload } = useLoad(() => api(`/stock/skus/${skuId}`), [skuId]);
-  const [editCost, setEditCost] = useState<any>(null);
   return (
     <Modal wide title={data ? `${data.manufacturer} · ${data.item} · MRP ${num(data.mrp)}` : 'Batches'} onClose={onClose}>
       <Loading loading={loading} error={error} />
@@ -94,7 +93,7 @@ function SkuBatches({ skuId, onClose, onLedger }: { skuId: number; onClose: () =
               <thead><tr>
                 <th>Barcode</th><th>Expiry</th><th>Receipt</th><th>Date</th><th>Vehicle</th>
                 <th className="n">Received</th><th className="n">Sellable</th>
-                {can('cost.view') && <th className="n">Cost/unit</th>}<th />
+                <th />
               </tr></thead>
               <tbody>
                 {data.batches.map((b: any) => (
@@ -102,10 +101,6 @@ function SkuBatches({ skuId, onClose, onLedger }: { skuId: number; onClose: () =
                     <td>{b.barcode}</td><td>{b.expiry} {b.expired && <span className="tag bad">expired</span>}</td>
                     <td>{b.receipt_no}</td><td>{fmtDate(b.receipt_date)}</td><td>{b.vehicle_no}</td>
                     <td className="n">{num(b.received_qty)}</td><td className="n">{num(b.sellable_qty)}</td>
-                    {can('cost.view') && <td className="n">
-                      {b.cost_per_box === null ? <span className="tag warn">none</span> : money(b.cost_per_box)}{' '}
-                      <button className="small secondary" onClick={() => setEditCost(b)}>Edit</button>
-                    </td>}
                     <td><button className="small secondary" onClick={() => onLedger(b.id)}>Ledger</button></td>
                   </tr>
                 ))}
@@ -114,24 +109,6 @@ function SkuBatches({ skuId, onClose, onLedger }: { skuId: number; onClose: () =
           </div>
         </>
       )}
-      {editCost && <EditCost batch={editCost} onClose={() => setEditCost(null)} onSaved={() => { setEditCost(null); reload(); }} />}
-    </Modal>
-  );
-}
-
-function EditCost({ batch, onClose, onSaved }: { batch: any; onClose: () => void; onSaved: () => void }) {
-  const [cost, setCost] = useState(batch.cost_per_box ?? '');
-  const { busy, error, run } = useAction();
-  const save = async () => {
-    const ok = await run(() => api(`/batches/${batch.id}/cost`, { method: 'PUT', body: { cost_per_box: Number(cost) } }));
-    if (ok) onSaved();
-  };
-  return (
-    <Modal title={`Cost per unit · batch ${batch.barcode}`} onClose={onClose}
-      actions={<><button className="secondary" onClick={onClose}>Cancel</button><button disabled={busy || cost === ''} onClick={save}>Save</button></>}>
-      <ErrorBox error={error} />
-      <div className="form"><label>Cost per unit (₹)</label>
-        <NumberInput className="" decimals={2} value={String(cost)} onChange={setCost} autoFocus /></div>
     </Modal>
   );
 }

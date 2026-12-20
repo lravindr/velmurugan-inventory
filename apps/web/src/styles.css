@@ -208,3 +208,30 @@ button.card:hover { background: #fff; }
   .login { margin: 4vh 12px; }
 }
 .btn.small { padding: 2px 8px; font-size: 12px; }
+
+/* A round "+" button (Receive: add a line; new item beside the item list). */
+button.plus { width: 30px; height: 30px; padding: 0; border-radius: 50%; font-size: 20px; line-height: 1; font-weight: 700; flex: none; }
+
+/* Receive lines: item picker widths in the table; cards on a tablet or phone. */
+.item-pick { gap: 6px; flex-wrap: nowrap; }
+.item-pick select { width: 240px; }
+.new-item { display: flex; flex-direction: column; gap: 4px; width: 260px; }
+.recv-cards { margin-top: 14px; display: flex; flex-direction: column; gap: 10px; max-width: 900px; }
+.recv-card { border: 1px solid #ddd; border-left: 5px solid var(--yellow); border-radius: 8px; background: #fff; padding: 10px 12px 12px; }
+.recv-card.new { border-left-color: #f0a000; background: #fffdf3; }
+.recv-card.empty { border: 2px dashed #ccc; background: #fafafa; }
+.recv-card .top { display: flex; align-items: flex-start; gap: 8px; }
+.recv-card .top .item-pick, .recv-card .top .new-item { flex: 1; min-width: 0; width: auto; }
+.recv-card .top .item-pick select { flex: 1; width: auto; min-width: 0; }
+.recv-card .recv-num { width: 28px; height: 28px; margin-top: 8px; border-radius: 50%; background: #eee; display: grid; place-items: center; font-weight: 700; font-size: 13px; flex: none; }
+.recv-card .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 0 36px; }
+.recv-card .chip { background: #f1f1f1; border-radius: 999px; padding: 3px 10px; font-size: 13px; }
+.recv-card .recv-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 10px 0 0 36px; }
+.recv-card .f label { display: block; font-size: 12px; font-weight: 600; color: #444; margin-bottom: 3px; }
+.recv-card input, .recv-card input.num, .recv-card select { width: 100%; min-height: 44px; font-size: 16px; border-radius: 6px; text-align: left; }
+.recv-card .row input, .recv-card .row input.num { width: 70px; flex: none; }
+.recv-card .recv-grid select { width: 100% !important; }
+.recv-card .recv-grid .row select { width: auto !important; flex: 1; }
+.recv-card button.plus { width: 44px; height: 44px; font-size: 24px; }
+.recv-card button.remove { min-width: 44px; min-height: 44px; font-size: 18px; }
+@media (max-width: 700px) { .recv-card .chips, .recv-card .recv-grid { margin-left: 0; } }

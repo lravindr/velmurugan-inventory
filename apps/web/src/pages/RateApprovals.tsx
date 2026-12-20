@@ -100,7 +100,7 @@ function RejectForm({ r, onClose, onDone }: { r: any; onClose: () => void; onDon
   );
 }
 
-/** Receipts waiting for a Super Admin (R11b): check cost and rates, correct any new item, then approve. */
+/** Receipts waiting for a Super Admin (R11b): check the rates, then approve. */
 function ReceiptApprovals() {
   const [status, setStatus] = useState<'PENDING' | 'DECIDED'>('PENDING');
   const [open, setOpen] = useState<any>(null);
@@ -173,18 +173,14 @@ function ReviewReceipt({ r, onClose, onDone }: { r: any; onClose: () => void; on
         Approving releases them for reservation; reps book all future orders of each item + MRP at these rates.</p>
       <div className="table-wrap">
         <table className="grid">
-          <thead><tr><th>#</th><th>Item</th><th>Packaging</th><th>Item pack</th><th className="n">MRP</th><th>Expiry</th><th className="n">Qty</th>
-            <th className="n">Cost / unit</th><th>R1 / R2 / R3</th></tr></thead>
+          <thead><tr><th>#</th><th>Item</th><th>Packaging</th><th>Unit</th><th className="n">MRP</th><th>Expiry</th><th className="n">Qty</th>
+            <th>R1 / R2 / R3</th></tr></thead>
           <tbody>
             {p.lines.map((l: any, n: number) => {
-              const last = l.current?.last_cost;
-              const moved = last !== null && last !== undefined && Number(last) !== Number(l.cost_per_box);
               return (
                 <tr key={n} className={l.current?.r1 == null ? 'pending' : ''}>
                   <td>{n + 1}</td><td>{l.item?.name}{!l.item?.item_group && <span className="muted"> · no group yet</span>}</td>
                   <td>{l.item && packaging(l.item)}</td><td>{l.item && pack(l.item)}</td><td className="n">{num(l.mrp)}</td><td>{l.expiry}</td><td className="n">{num(l.qty)}</td>
-                  <td className="n"><b>{money(l.cost_per_box)}</b>
-                    {moved && <div className={'tag ' + (Number(l.cost_per_box) > Number(last) ? 'bad' : 'ok')}>was {money(last)}</div>}</td>
                   <td><span className="row">
                     {(['r1', 'r2', 'r3'] as const).map((k) => <NumberInput key={k} decimals={2} value={rates[n][k]} onChange={(v) => setRate(n, k, v)}
                       placeholder={k.toUpperCase()} style={{ width: 80 }} />)}

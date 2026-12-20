@@ -302,7 +302,7 @@ function OrderEditor({ order, onClose, onSaved }: { order: any; onClose: () => v
           ) : (
           <div className="table-wrap" style={{ maxHeight: '55vh' }}>
             <table className="grid">
-              <thead><tr><th>Company</th><th>Item</th><th>Packaging</th><th>Item pack</th><th className="n">MRP</th><th className="n">Rate</th><th className="n">Available</th><th className="n">Qty</th></tr></thead>
+              <thead><tr><th>Company</th><th>Item</th><th>Packaging</th><th>Unit</th><th className="n">MRP</th><th className="n">Rate</th><th className="n">Available</th><th className="n">Qty</th></tr></thead>
               <tbody>
                 {items.slice(0, 400).map((x) => (
                   <tr key={x.sku_id} className={Number(qty[x.sku_id]) > 0 ? 'ok' : ''}>

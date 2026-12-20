@@ -61,14 +61,14 @@
       Items (inactive items, fixes);
       Near expiry and write-offs; the commission report.
     - **Admin:** Dashboard; everyone's orders; stores and areas; price proposals (Rate
-      Update, R11a); **item grouping**; invoices; reports (sales, stock, cost and margin).
+      Update, R11a); **item grouping**; invoices; reports (sales, stock).
     - **Sales Rep** (sometimes called "Sales Admin"): talks to customers, takes orders and adds new stores (R41);
       sees only their own orders. No Dashboard, Rate Update, Invoices or Reports — they
-      start on Orders. Their Stock page lists only what they can order now: free boxes of
+      start on Orders. Their Inventory page lists only what they can order now: free boxes of
       rated, active items (company, group, item, unit, MRP, available). Paid commission on volume — worked out outside the system from the
       Super Admin's commission report (R38a).
-    - **Receiving Agent:** receives trucks with the **cost price of every line**; every
-      receipt waits for a Super Admin (R11b). Handles **returns end to end** (R16). Sees
+    - **Receiving Agent:** receives and labels trucks; every receipt's prices wait for a
+      Super Admin (R11b). Handles **returns end to end** (R16). Sees
       only their own receipts (waiting, posted, labels); no Dashboard, Stock, Stores,
       Invoices or Reports screens — they start on Receive.
     - **Delivery Agent:** plans the truck (district → stores), loads it by barcode from
@@ -86,8 +86,8 @@
     a receipt. Every proposal, approval and rejection is in the activity log.
 11b. **Goods are labelled as they are unloaded; the Super Admin approves the prices**
     (product owner, Dec 2026). The Receiving Agent enters each line (product and manufacturer,
-    MRP, expiry, boxes, cost per box) — new items and manufacturers are created there — and
-    the boxes go into stock at once with their batch number and box codes, so labels are
+    MRP, expiry, quantity; no cost, R19) — new items and manufacturers are created there — and
+    the units go into stock at once with their batch barcode, so labels are
     printed straight away. They are in the warehouse but **not available**: reps can't order
     them and they can't be loaded. The Super Admin's approval only confirms or changes
     **R1/R2/R3** (required where the item + MRP has no rates yet) and releases the boxes for
@@ -100,7 +100,7 @@
     customer is waiting for first — while the rest is still coming off. Each part is in stock
     and labelled at once; its prices are approved on its own (R11b). The truck has **one
     receipt number**, given with its first part; later parts add to it, and boxes of the same
-    item + MRP + expiry + cost join the same batch and barcode, box numbers continuing.
+    item + MRP + expiry join the same batch and barcode.
     Labels can be printed part by part. **Truck done** sends any remaining lines and closes
     the truck; entering the same vehicle and date again continues an open truck and is
     refused once it is done. A new manufacturer or new item created by one part is reused by
@@ -109,9 +109,9 @@
 11c. **Fixed once created.** A manufacturer's name can't be changed (it can be made
     inactive), and an item's manufacturer can't change. An MRP exists only once stock with
     that MRP has been received; it can't be added ahead of stock. Item name, unit, content,
-    minimum stock and active are edited by the Super Admin on the Items page.
+    minimum stock and active are edited by the Super Admin on the Products page.
 11d. **Item grouping is the Admins' job.** Admins and Super Admins set, change or clear an
-    item's group at any time, for one item or many at once (Items page), with no approval.
+    item's group at any time, for one item or many at once (Products page), with no approval.
     Nobody else can: a new item from Receive arrives without a group. Groups are optional.
     The 1,065 automatic word-based groups were cleared on 12 Dec 2026 (backup kept) so
     Admins group everything themselves.
@@ -134,16 +134,16 @@
 | Approve price proposals, and receipt prices (releases the stock) | ✓ | | | | |
 | Near expiry and expired write-offs (dashboard) | ✓ | | | | |
 | Stores, areas, districts | ✓ | ✓ | add (stores at R1) | | |
-| Receive and label stock (with cost; orderable after price approval) | ✓ | | | ✓ | |
+| Receive and label stock (orderable after price approval) | ✓ | | | ✓ | |
 | Dashboard | ✓ | ✓ | | | |
-| View available stock (Stock screen) | ✓ | ✓ | ✓ | | |
+| View available stock (Inventory screen) | ✓ | ✓ | ✓ | | |
 | Stores screen (view) | ✓ | ✓ | ✓ | | |
 | Create & submit orders | ✓ | ✓ | ✓ own | | |
 | Edit / discard draft orders (submitted orders are fixed) | ✓ | ✓ own | ✓ own | | |
 | Plan trucks, Delivery Note, scan, close & invoice | ✓ | | | | ✓ |
 | View invoices (Invoices screen) | ✓ | ✓ | | | ✓ |
-| Returns (record, receive, credit note) | ✓ | | | ✓ | |
-| See cost | ✓ | ✓ | | own receipts only | |
+| Take returns (scan; print that Return invoice the same day) | ✓ | | | ✓ | |
+| Return invoices list (see, print, pay) | ✓ | ✓ | | | |
 | Reports | all | all but commission | | | |
 | Commission report | ✓ | | | | |
 
@@ -156,31 +156,42 @@ All cells confirmed by the product owner (Dec 2026).
     who took the order and the Admins of the reductions.
 15. **Each load records vehicle number and driver name** (typed when the load is
     created; printed on the load sheet and invoices).
-16. **Returns are handled end to end by the Receiving Agent**, with no admin sign-off. When
-    goods come back, they find the store's invoice from the Returns page (they have no
-    Invoices screen), record the boxes coming back, and scan
-    them in: good boxes go straight back to sellable stock (same batch); anything damaged or
-    expired is written off there and then. Confirming creates the customer's **Credit Note**
-    (R24) at the invoice rates, for every box that arrived, good or damaged.
+16. **Returns are simple: returned goods are always bad** (product owner, Dec 2026). The
+    Receiving Agent handles them in one step, with no admin sign-off: find the store's invoice
+    on the Returns page (they have no Invoices screen), **scan every returned unit** (the batch
+    barcode, one scan = one unit; a unit must be of a batch that went out on that invoice, up
+    to what was invoiced less earlier returns), count any unit whose label is missing by item,
+    and confirm. Every returned unit is **written off** — nothing goes back to stock — and a
+    numbered **Return invoice** (R24) is created at once at the invoice rates. The agent prints
+    it and hands it to the **Admin, who pays** the store in cash (outside the system). Only the
+    Admin and Super Admin see the list of Return invoices; the agent can open just the one they
+    took, on the day they took it — whoever takes the goods doesn't control the payout. A return lowers the sales rep's figures in
+    the commission report in the month of the return (R38a).
 17. **Invoice grouping is flexible.** When closing a load, a store's loaded orders can be
     combined into one invoice or invoiced separately — staff choose (default: combined).
 
 ## Units, cost & pricing
 18. **Whole units only, with two item units.** Stock, orders, loads and invoices are counted in
     whole units of the item's **packaging** (e.g. BOX) — what is received, labelled and scanned.
-    Each item also has its **item pack**, what one packaging holds (e.g. 60 PAK). Screens,
-    documents and reports show both side by side as **Packaging** and **Item pack** (labels and
-    phone lists: "BOX · 60 PAK"). Quantities are headed **Qty**. Both are picked from dropdowns of the
-    units in use plus common ones (item pack = a count plus a unit); there is no free-text
-    "Other", so units stay consistent. No loose sales or unit conversion. Each unit has its own label code (R29a). (Product owner, Dec 2026.)
-19. **Purchase cost per batch** is entered by the Receiving Agent on every receipt line (cost
-    per box, required) and checked by the Super Admin on approval (R11b). Cost figures are
-    visible to Super Admins and Admins (stock value, margin reports); a Receiving Agent sees
-    only the cost on their own receipts; reps and Delivery Agents never see cost.
+    Each item also has its **unit**, what one packaging holds (e.g. 60 PAK). Screens, documents
+    and reports show both side by side as **Packaging** and **Unit**; labels show the unit only.
+    Quantities are headed **Qty**. Both are picked from dropdowns of the units in use plus common
+    ones (unit = a count plus a unit, PAK by default for a new item); there is no free-text
+    "Other". No loose sales or unit conversion. Every label of a batch carries the batch barcode
+    (R29a). (Product owner, Dec 2026.)
+18a. **A product is packaging + item name + unit + MRP** (product owner, Dec 2026). On Receive
+    the agent picks a product — the list shows each item at each MRP, e.g. "Gulkand pkt · 60 PAK ·
+    ₹50" — and its MRP is fixed, not typed. A new MRP, or a new item, is entered with **+** (new
+    item: name, packaging, unit, MRP). The same name with another packaging or unit is a separate
+    item; the same name, packaging and unit at a new MRP becomes a new product of that item; the
+    exact same product is refused ("choose it from the list"). Names are compared ignoring capitals.
+19. **Purchase cost is not recorded** (product owner, Dec 2026): it is handled outside this
+    system. Receive doesn't ask for it, no screen shows it, and there are no stock-value or
+    margin reports. Costs entered before this change were cleared (migration 016).
 20. **Rates live at item + MRP level** — one R1/R2/R3 per item + MRP, never per batch (same
     item + MRP = same product, R7). Approved new stock of an item + MRP that already has
     rates inherits them and is orderable at once; the Super Admin can change the rates while
-    approving the receipt when the cost has moved. A new MRP is not orderable until it has
+    approving the receipt. A new MRP is not orderable until it has
     rates.
 20a. **Rate order: R1 ≥ R2 ≥ R3**. Enforced by the database,
     the Rate Update screen and the CSV import. The 42 imported old-system rates that broke
@@ -194,10 +205,10 @@ All cells confirmed by the product owner (Dec 2026).
 23. **Invoice numbers:** prefix + financial year + gap-free sequence, restarting every
     1 April, e.g. `VA/2026-27/00001`.
 
-24. **Returns are credit notes with their own series** — prefix + `CN` + financial year +
-    gap-free sequence, e.g. `VA/CN/2026-27/00001`, numbered in the FY the return is
-    recorded. Each return references its original invoice and is credited at that
-    invoice's locked rate. The original invoice is never edited.
+24. **Returns are return invoices with their own series** — prefix + `RET` + financial year +
+    gap-free sequence, e.g. `VA/RET/2026-27/00001`, numbered in the FY of the return. Each
+    references its original invoice and is priced at that invoice's locked rate. The original
+    invoice is never edited. (Returns made before Dec 2026 keep their `CN` numbers.)
 25. **Returns across financial years:** a return against a previous-FY invoice is
     recorded in the current FY; closed years' figures never change. Net sales for a
     period = invoices dated in the period − returns dated in the period. Invoice views
@@ -210,16 +221,18 @@ All cells confirmed by the product owner (Dec 2026).
 28. **Only good stock is received.** Damaged or short boxes from the supplier are not
     entered; handled with the supplier outside the system.
 29. **Own barcode per batch.** On receipt the system generates a barcode per batch
-    (item + MRP + expiry + receipt) and prints a label for each box.
-29a. **Every box has its own label code** (product owner, Dec 2026): the batch number plus
-    the box number, e.g. **1000123-07** (batch 1000123, box 7). The label shows the batch and
-    "box 7 of 20". Numbering continues when a later part of the same truck adds boxes to the
-    batch. One scan is one box: when loading, a box already on a truck (this one or another)
-    is refused, so nothing is counted twice; a bare batch number is not accepted. A returned
-    box must have gone out on that store's invoice and can come back only once. Each box
-    records where it is (in the warehouse, on a truck, delivered, written off). Stock that
-    was received before box labels existed was given box numbers; re-print its labels
-    (Labels → "Only boxes in the warehouse") before go-live.
+    (item + MRP + expiry + receipt) and prints a label for each unit.
+29a. **All labels of a batch carry the batch barcode** (product owner, Dec 2026, replacing
+    per-unit codes). A batch of 40 units prints 40 identical labels — item, MRP, expiry,
+    packaging and item pack, and the batch barcode (e.g. **1000123**) — with no "7 of 40"
+    counter. Units of the same item + MRP + expiry joining from a later part of the same
+    truck get the same barcode. **One scan is one unit, and every read counts**: loading
+    takes one more of that batch's units off the shelf per scan, up to what is planned; a
+    returned unit must be of a batch that went out on that store's invoice. The system still
+    tracks each unit internally (in the warehouse, on a truck, delivered, written off).
+    **Old labels** printed with per-unit codes (e.g. 1000123-07) are refused when loading or
+    receiving returns; the Super Admin scans them under **Dashboard › Write off old stock**,
+    and each scan writes that one unit off.
 30. **Expiry (month/year) is mandatory** for every batch, picked from a list of this month
     up to 24 months ahead: food products don't keep longer, so a later month is refused as a
     typing mistake (opening stock loaded at go-live is exempt).
@@ -245,8 +258,8 @@ All cells confirmed by the product owner (Dec 2026).
 36a. **Delivery Note** (per truck): for each item + MRP, the barcodes to load, oldest expiry
     first, then the boxes per store. After loading it shows the barcodes actually loaded,
     with any swaps (R7). The invoices (items and prices per store) come from closing the load.
-37. **Returns with unknown/missing barcode:** recorded against the invoice by item + MRP
-    with no batch and written off on receipt (it can't go back to stock without a label).
+37. **Returns with unknown/missing barcode:** counted against the invoice by item + MRP,
+    with no batch, and written off like every returned unit.
 
 ## Reports & access
 38. **Reports in v1:** fixed set of stock, order, sales and rep reports, each exportable

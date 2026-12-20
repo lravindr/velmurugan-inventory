@@ -2,7 +2,7 @@ import { useState, type ReactNode } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api, fmtDate, money, num, useLoad, pack, packaging } from '../api';
 import { Loading, useCan } from '../components';
-import { RecordReturn } from './Returns';
+import { ReturnInvoice } from './Returns';
 
 const ONES = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten', 'Eleven', 'Twelve',
   'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen'];
@@ -65,7 +65,7 @@ export function DeliveryNote() {
           <div>Vehicle {load.vehicle_no} · Driver {load.driver_name}</div></>} />
         <h3 style={{ margin: '8px 0 4px' }}>Barcodes to load</h3>
         <table className="print-table">
-          <thead><tr><th>Item</th><th>Packaging</th><th>Item pack</th><th className="n">MRP</th><th className="n">Qty</th><th>Barcodes (qty · expiry)</th></tr></thead>
+          <thead><tr><th>Item</th><th>Packaging</th><th>Unit</th><th className="n">MRP</th><th className="n">Qty</th><th>Barcodes (qty · expiry)</th></tr></thead>
           <tbody>
             {items.map((x: any) => (
               <tr key={x.sku_id}>
@@ -86,7 +86,7 @@ export function DeliveryNote() {
         </table>
         <h3 style={{ margin: '14px 0 4px' }}>By store</h3>
         <table className="print-table">
-          <thead><tr><th>#</th><th>Store / Item</th><th>Packaging</th><th>Item pack</th><th className="n">MRP</th><th className="n">Qty</th><th className="n">Loaded</th></tr></thead>
+          <thead><tr><th>#</th><th>Store / Item</th><th>Packaging</th><th>Unit</th><th className="n">MRP</th><th className="n">Qty</th><th className="n">Loaded</th></tr></thead>
           <tbody>
             {[...stores.values()].map((ls, i) => [
               <tr key={`s${i}`} className="store-row"><td>{i + 1}</td><td colSpan={5}><b>{ls[0].store}</b> · {ls[0].area} · {[...new Set(ls.map((l) => l.order_no))].join(', ')}</td></tr>,
@@ -114,8 +114,8 @@ export function InvoicePrint() {
   return (
     <>
       <div className="no-print toolbar"><Link className="btn" to="/invoices">All invoices</Link><button onClick={() => window.print()}>Print</button>
-        {can('returns.record') && v.lines.some((l: any) => l.qty > l.returned_qty) &&
-          <button className="secondary" onClick={() => setReturning(true)}>Record return</button>}</div>
+        {can('returns.receive') && v.lines.some((l: any) => l.qty > l.returned_qty) &&
+          <button className="secondary" onClick={() => setReturning(true)}>Return goods</button>}</div>
       {/* Returns against this invoice, whichever FY they fall in (R25); the invoice itself never changes. */}
       {v.credit_notes.length > 0 && (
         <div className="no-print notice">
@@ -123,13 +123,13 @@ export function InvoicePrint() {
             <span key={c.id} style={{ marginRight: 12 }}>
               {c.status === 'RECEIVED'
                 ? <Link to={`/credit-notes/${c.id}`}>{c.cn_no}</Link>
-                : <Link to={can('returns.receive') ? `/returns/${c.id}/receive` : '/returns'}>waiting to be received</Link>}
+                : <span className="muted">not received</span>}
               {c.status === 'RECEIVED' && <> · {fmtDate(c.cn_date)} · ₹{money(c.total)}</>}
             </span>
           ))}
         </div>
       )}
-      {returning && <RecordReturn invoice={v} onClose={() => setReturning(false)} />}
+      {returning && <ReturnInvoice invoice={v} onClose={() => setReturning(false)} />}
       <div className="print-page">
         <Letterhead s={s} title="INVOICE" right={<>
           <div><b>{v.invoice_no}</b></div><div>Date {fmtDate(v.invoice_date)}</div>
@@ -143,7 +143,7 @@ export function InvoicePrint() {
           <div className="muted">Orders: {v.orders.map((o: any) => `${o.order_no} (${o.rep})`).join(', ')}</div>
         </div>
         <table className="print-table">
-          <thead><tr><th>#</th><th>Company</th><th>Item</th><th>Packaging</th><th>Item pack</th><th className="n">MRP</th><th className="n">Qty</th><th className="n">Rate ₹</th><th className="n">Amount ₹</th></tr></thead>
+          <thead><tr><th>#</th><th>Company</th><th>Item</th><th>Packaging</th><th>Unit</th><th className="n">MRP</th><th className="n">Qty</th><th className="n">Rate ₹</th><th className="n">Amount ₹</th></tr></thead>
           <tbody>
             {v.lines.map((l: any, i: number) => (
               <tr key={l.id}><td>{i + 1}</td><td>{l.manufacturer}</td><td>{l.item_name}</td><td>{l.packaging}</td><td>{l.pack}</td><td className="n">{num(l.mrp)}</td>
@@ -162,8 +162,9 @@ export function InvoicePrint() {
   );
 }
 
-/** Credit note (R24): numbered in the FY it was received, credited at the invoice's rates. */
+/** Return invoice (R24): numbered in the FY of the return, at the invoice's rates; the store is paid this in cash. */
 export function CreditNotePrint() {
+  const can = useCan();
   const { id } = useParams();
   const { data: cn, loading, error } = useLoad(() => api(`/credit-notes/${id}`), [id]);
   const { data: s } = useLoad(() => api('/settings'), []);
@@ -171,14 +172,15 @@ export function CreditNotePrint() {
   const lines = cn.lines.filter((l: any) => l.received_qty > 0);
   return (
     <>
-      <div className="no-print toolbar"><Link className="btn" to="/returns">All returns</Link><button onClick={() => window.print()}>Print</button></div>
-      {cn.status !== 'RECEIVED' && <div className="no-print error">This return has not been received yet, so it has no credit note.</div>}
+      <div className="no-print toolbar"><Link className="btn" to="/returns">{can('returns.view') ? 'All return invoices' : 'Back to returns'}</Link>
+        <button onClick={() => window.print()}>Print</button>
+        {!can('returns.view') && <span className="muted">Print this and hand it to the Admin, who pays the store.</span>}</div>
       <div className="print-page">
-        <Letterhead s={s} title="CREDIT NOTE" right={<>
+        <Letterhead s={s} title="RETURN INVOICE" right={<>
           <div><b>{cn.cn_no ?? '—'}</b></div>{cn.cn_date && <div>Date {fmtDate(cn.cn_date)}</div>}
           <div>Against invoice {cn.invoice_no} of {fmtDate(cn.invoice_date)}</div></>} />
         <div className="bill-to">
-          <div className="muted">Credit to</div>
+          <div className="muted">Paid to</div>
           <b>{cn.store_name}</b>
           <div>{[cn.store_address, cn.store_area, cn.district].filter(Boolean).join(', ')}</div>
           {cn.store_mobile && <div>Phone {cn.store_mobile}</div>}
@@ -186,7 +188,7 @@ export function CreditNotePrint() {
           {cn.note && <div className="muted">Note: {cn.note}</div>}
         </div>
         <table className="print-table">
-          <thead><tr><th>#</th><th>Company</th><th>Item</th><th>Packaging</th><th>Item pack</th><th className="n">MRP</th><th className="n">Qty</th><th className="n">Rate ₹</th><th className="n">Amount ₹</th></tr></thead>
+          <thead><tr><th>#</th><th>Company</th><th>Item</th><th>Packaging</th><th>Unit</th><th className="n">MRP</th><th className="n">Qty</th><th className="n">Rate ₹</th><th className="n">Amount ₹</th></tr></thead>
           <tbody>
             {lines.map((l: any, i: number) => (
               <tr key={l.id}><td>{i + 1}</td><td>{l.manufacturer}</td><td>{l.item_name}</td><td>{l.packaging}</td><td>{l.pack}</td><td className="n">{num(l.mrp)}</td>
@@ -199,7 +201,7 @@ export function CreditNotePrint() {
           </tfoot>
         </table>
         <p><b>{rupeesInWords(cn.total)}</b></p>
-        <p className="muted">Received by {cn.received_by_name ?? '—'}{cn.received_at ? ` on ${fmtDate(cn.received_at.slice(0, 10))}` : ''}.</p>
+        <p className="muted">Returned goods, written off. Paid in cash. Received by {cn.received_by_name ?? '—'}{cn.received_at ? ` on ${fmtDate(cn.received_at.slice(0, 10))}` : ''}.</p>
         <div className="sign"><span>Store's signature</span><span>For {s.company_name}</span></div>
       </div>
     </>

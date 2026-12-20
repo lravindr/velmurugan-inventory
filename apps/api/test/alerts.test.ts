@@ -12,22 +12,18 @@ describe('dashboard alerts', () => {
     assert.deepEqual(a.near_expiry, []);
     assert.deepEqual(a.low_stock, []);
     assert.equal(a.total_boxes, 0);
-    assert.equal(a.stock_value, 0);
+    assert.equal(a.stock_value, undefined, 'cost is not recorded (R19)');
   });
 
-  it('counts boxes, item lines and stock value at cost', async () => {
+  it('counts units and item lines in stock', async () => {
     const { manufacturerId, itemId } = await t.makeItem();
     await t.receive(t.adminToken, manufacturerId, [
-      { item_id: itemId, mrp: 150, expiry: month(12), qty: 10, cost_per_box: 1000 },
+      { item_id: itemId, mrp: 150, expiry: month(12), qty: 10 },
       { item_id: itemId, mrp: 175, expiry: month(12), qty: 5 },
     ]);
-    // Opening stock imported from the old system can still arrive without a cost.
-    await t.sql('UPDATE batch b SET cost_per_box = NULL FROM sku s WHERE s.id = b.sku_id AND s.item_id = $1 AND s.mrp = 175', [itemId]);
     const a = (await t.get('/alerts', t.adminToken)).body;
     assert.equal(a.total_boxes, 15);
     assert.equal(a.skus_in_stock, 2);
-    assert.equal(a.stock_value, 10000);
-    assert.equal(a.batches_without_cost, 1);
     assert.equal(a.unrated_in_stock, 2);
   });
 

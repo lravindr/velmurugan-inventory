@@ -68,9 +68,9 @@ export async function stockRoutes(app: FastifyInstance) {
         JOIN manufacturer m ON m.id = i.manufacturer_id WHERE s.id = $1`, [id]);
     if (!sku) throw notFound('SKU');
     const batches = await rows(pool, `
-      SELECT ${BATCH_COLUMNS}, CASE WHEN $2 THEN b.cost_per_box END AS cost_per_box
+      SELECT ${BATCH_COLUMNS}
         ${BATCH_JOINS}
-       WHERE b.sku_id = $1 ORDER BY b.expiry_month, b.id`, [id, can(req, 'cost.view')]);
+       WHERE b.sku_id = $1 ORDER BY b.expiry_month, b.id`, [id]);
     return { ...sku, batches };
   });
 
@@ -95,16 +95,6 @@ export async function stockRoutes(app: FastifyInstance) {
         FROM stock_ledger l JOIN app_user u ON u.id = l.user_id
        WHERE l.batch_id = $1 ORDER BY l.id`, [id]);
     return { batch, entries };
-  });
-
-  app.put('/batches/:id/cost', async (req) => {
-    requireCap(req, 'cost.view');
-    const id = Number((req.params as any).id);
-    const { cost_per_box } = z.object({ cost_per_box: z.number().min(0).multipleOf(0.01) }).parse(req.body);
-    const b = await one(pool, 'UPDATE batch SET cost_per_box = $2 WHERE id = $1 RETURNING id', [id, cost_per_box]);
-    if (!b) throw notFound('Batch');
-    await audit(pool, req.user.id, 'SET_COST', 'batch', id, { cost_per_box });
-    return b;
   });
 
   // Near expiry (Super Admin only): batches holding stock that expire within `days` (default: the
@@ -136,6 +126,30 @@ export async function stockRoutes(app: FastifyInstance) {
       await c.query("UPDATE box SET status = 'WRITTEN_OFF' WHERE batch_id = $1 AND status = 'IN_STOCK'", [batchId]);
       await audit(c, req.user.id, 'WRITE_OFF_EXPIRED', 'batch', batchId, { qty: b.sellable_qty });
       return { written_off: b.sellable_qty };
+    });
+  });
+
+  // Old labels (R29a): units still carrying a per-unit code from before Dec 2026 (e.g. 1000123-07) are written off by
+  // the Super Admin, one scan per unit. Reservations above the stock left are cut, as for expired stock (R31).
+  app.post('/old-labels/write-off', async (req) => {
+    requireCap(req, 'stock.adjust');
+    const { code } = z.object({ code: z.string().trim().min(1) }).parse(req.body);
+    return tx(async (c) => {
+      const box = await one(c, `SELECT x.id, x.code, x.status, x.batch_id, b.barcode, b.sku_id, i.name AS item, k.mrp
+                                   FROM box x JOIN batch b ON b.id = x.batch_id JOIN sku k ON k.id = b.sku_id JOIN item i ON i.id = k.item_id
+                                  WHERE x.code = $1 FOR UPDATE OF x, b`, [code]);
+      if (!box) {
+        const batch = await one(c, 'SELECT 1 FROM batch WHERE barcode = $1', [code]);
+        throw new HttpError(400, batch ? `${code} is a current batch label, not an old one — nothing written off` : `Unknown label ${code}`);
+      }
+      if (box.status !== 'IN_STOCK') {
+        throw new HttpError(409, `${box.code} is ${box.status === 'WRITTEN_OFF' ? 'already written off' : box.status === 'ON_TRUCK' ? 'on a truck' : 'already delivered'}`);
+      }
+      await moveStock(c, { batchId: box.batch_id, bucket: 'SELLABLE', qty: -1, reason: 'WRITE_OFF', note: `Old label ${box.code} written off`, userId: req.user.id });
+      await c.query("UPDATE box SET status = 'WRITTEN_OFF' WHERE id = $1", [box.id]);
+      await audit(c, req.user.id, 'WRITE_OFF_OLD_LABEL', 'batch', box.batch_id, { code: box.code });
+      const reduced = await reconcileReservations(c, await overReservedSkus(c), req.user.id);
+      return { code: box.code, item: box.item, mrp: box.mrp, batch: box.barcode, orders_reduced: reduced };
     });
   });
 

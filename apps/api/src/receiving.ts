@@ -14,12 +14,11 @@ export interface ReceiptLine {
   item_id: number;
   mrp: number;
   expiry: string;       // 'YYYY-MM'
-  qty: number;          // boxes
-  cost_per_box?: number | null;
+  qty: number;          // units
 }
 
 /**
- * Records goods received: a batch with its own barcode per item + MRP + expiry + cost (R29), a ledger entry per
+ * Records goods received: a batch with its own barcode per item + MRP + expiry (R29), a ledger entry per
  * line, and a new SKU (without rates, so not orderable) for any new MRP (R20). With `into`, the lines are added to an
  * existing receipt (a later part of the same truck, R11e): boxes matching a batch already on that receipt join it.
  * Must run inside the caller's transaction.
@@ -58,22 +57,22 @@ export async function createReceipt(c: pg.PoolClient, userId: number, h: Receipt
       `INSERT INTO sku (item_id, mrp) VALUES ($1, $2)
        ON CONFLICT (item_id, mrp) DO UPDATE SET item_id = EXCLUDED.item_id
        RETURNING id, r1 IS NOT NULL AS rated`, [l.item_id, l.mrp]);
-    // Same item + MRP + expiry + cost already on this receipt (an earlier line or part): the boxes join that batch.
+    // Same item + MRP + expiry already on this receipt (an earlier line or part): the units join that batch and its barcode.
     const same = await one(c,
-      `SELECT id, barcode FROM batch WHERE receipt_id = $1 AND sku_id = $2 AND expiry_month = $3
-          AND cost_per_box IS NOT DISTINCT FROM $4::numeric FOR UPDATE`,
-      [receipt.id, sku.id, `${l.expiry}-01`, l.cost_per_box ?? null]);
+      `SELECT id, barcode FROM batch WHERE receipt_id = $1 AND sku_id = $2 AND expiry_month = $3 FOR UPDATE`,
+      [receipt.id, sku.id, `${l.expiry}-01`]);
     const batch = same
       ? (await c.query('UPDATE batch SET received_qty = received_qty + $2, sellable_qty = sellable_qty + $2 WHERE id = $1', [same.id, l.qty]), same)
       : await one(c,
-        `INSERT INTO batch (sku_id, receipt_id, barcode, expiry_month, cost_per_box, received_qty, sellable_qty)
-         VALUES ($1, $2, nextval('barcode_seq')::text, $3, $4, $5, $5) RETURNING id, barcode`,
-        [sku.id, receipt.id, `${l.expiry}-01`, l.cost_per_box ?? null, l.qty]);
+        `INSERT INTO batch (sku_id, receipt_id, barcode, expiry_month, received_qty, sellable_qty)
+         VALUES ($1, $2, nextval('barcode_seq')::text, $3, $4, $4) RETURNING id, barcode`,
+        [sku.id, receipt.id, `${l.expiry}-01`, l.qty]);
     await c.query(
       `INSERT INTO stock_ledger (batch_id, bucket, qty_change, reason, ref_type, ref_id, user_id)
        VALUES ($1, 'SELLABLE', $2, $3, 'receipt', $4, $5)`,
       [batch.id, l.qty, h.is_opening ? 'OPENING' : 'RECEIPT', receipt.id, userId]);
-    // One label code per box (R29a): numbering continues when boxes join the batch.
+    // Every unit is tracked on its own (where it is, approved or not), but all of a batch's labels carry the batch
+    // barcode (R29a). The internal unit numbers continue when units join the batch.
     const firstSeq = (await one(c, 'SELECT coalesce(max(seq), 0) + 1 AS n FROM box WHERE batch_id = $1', [batch.id])).n;
     // Not yet approved boxes are in the warehouse but can't be reserved or loaded (R11b).
     await c.query(`INSERT INTO box (batch_id, seq, code, approved)

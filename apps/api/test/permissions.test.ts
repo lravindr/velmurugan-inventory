@@ -29,8 +29,8 @@ const BASE = ['dashboard.view', 'items.view', 'stock.view', 'stores.view'];
 
 describe('persona capabilities reported to the apps (one persona per user)', () => {
   it('Admin: everyone\'s orders, stores, price proposals, grouping, invoices, reports', async () => {
-    assert.deepEqual(await caps(admin.token), [...BASE, 'cost.view', 'invoices.view', 'items.group', 'orders.all', 'orders.create', 'orders.manage',
-      'rates.propose', 'rates.view', 'reports.stock', 'reports.view', 'stores.manage'].sort());
+    assert.deepEqual(await caps(admin.token), [...BASE, 'invoices.view', 'items.group', 'orders.all', 'orders.create', 'orders.manage',
+      'rates.propose', 'rates.view', 'reports.stock', 'reports.view', 'returns.view', 'stores.manage'].sort());
   });
   it('Receiving Agent: receives stock, handles returns end to end', async () => {
     assert.deepEqual(await caps(receiving.token), ['items.view', 'returns.receive', 'returns.record', 'stock.receive'].sort());
@@ -97,42 +97,36 @@ describe('Admin', () => {
     }
   });
 
-  it('sees rates and cost; the agents and reps see neither', async () => {
+  it('sees rates; the agents and reps do not; cost is not recorded anywhere (R19)', async () => {
     assert.equal((await t.get('/rates', admin.token)).status, 200);
     const asAdmin = await t.get(`/stock/skus/${fixture.skuId}`, admin.token);
-    assert.equal(Number(asAdmin.body.batches[0].cost_per_box), 100);
+    assert.ok(!('cost_per_box' in asAdmin.body.batches[0]));
     for (const u of [receiving, delivery]) assert.equal((await t.get(`/stock/skus/${fixture.skuId}`, u.token)).status, 403, 'no stock screens at all');
     for (const u of [receiving, delivery, rep]) {
       assert.equal((await t.get('/rates', u.token)).status, 403);
-      if (u === rep) assert.equal((await t.get(`/stock/skus/${fixture.skuId}`, u.token)).body.batches[0].cost_per_box, null);
       const items = await t.get(`/items?manufacturer_id=${fixture.manufacturerId}`, u.token);
       assert.equal(items.body[0].skus[0].r1, null, 'rates hidden in the item list');
-      assert.ok(!('stock_value' in (await t.get('/alerts', u.token)).body));
     }
-    assert.ok('stock_value' in (await t.get('/alerts', admin.token)).body);
+    assert.ok(!('stock_value' in (await t.get('/alerts', admin.token)).body));
   });
 
-  it("doesn't receive stock, plan trucks or handle returns", async () => {
+  it("doesn't receive stock, plan trucks or take returns; sees the Return invoices to pay them", async () => {
     const r = await t.post('/receipts', admin.token, {
-      receipt_date: today(), manufacturer_id: fixture.manufacturerId, vehicle_no: 'X',
-      lines: [{ item_id: fixture.itemId, mrp: 150, expiry: month(6), qty: 1, cost_per_box: 1 }],
+      receipt_date: today(), supplier_invoice_no: 'SUP-1', supplier_invoice_date: today(), manufacturer_id: fixture.manufacturerId, vehicle_no: 'X',
+      lines: [{ item_id: fixture.itemId, mrp: 150, expiry: month(6), qty: 1 }],
     });
     assert.equal(r.status, 403);
     assert.equal((await t.get('/dispatch/overview', admin.token)).status, 403);
-    assert.equal((await t.get('/credit-notes', admin.token)).status, 403);
-  });
-
-  it('sets batch cost; the agents cannot', async () => {
-    assert.equal((await t.put(`/batches/${fixture.batchId}/cost`, receiving.token, { cost_per_box: 1 })).status, 403);
-    assert.equal((await t.put(`/batches/${fixture.batchId}/cost`, admin.token, { cost_per_box: 1500 })).status, 200);
+    assert.equal((await t.post('/returns', admin.token, { invoice_id: 1, scans: ['1'] })).status, 403, 'the Admin pays returns but does not take them');
+    assert.equal((await t.get('/credit-notes', admin.token)).status, 200, 'the Admin sees the Return invoices');
   });
 });
 
 describe('Receiving Agent', () => {
-  it('receives stock with its cost, and it waits for a Super Admin', async () => {
+  it('receives stock, and it waits for a Super Admin', async () => {
     const r = await t.post('/receipts', receiving.token, {
-      receipt_date: today(), manufacturer_id: fixture.manufacturerId, vehicle_no: 'TN01',
-      lines: [{ item_id: fixture.itemId, mrp: 150, expiry: month(6), qty: 5, cost_per_box: 999 }],
+      receipt_date: today(), supplier_invoice_no: 'SUP-1', supplier_invoice_date: today(), manufacturer_id: fixture.manufacturerId, vehicle_no: 'TN01',
+      lines: [{ item_id: fixture.itemId, mrp: 150, expiry: month(6), qty: 5 }],
     });
     assert.equal(r.status, 200, JSON.stringify(r.body));
     assert.equal(r.body.pending, true);
@@ -151,8 +145,8 @@ describe('Receiving Agent', () => {
 describe('Delivery Agent', () => {
   it("can't receive stock, handle returns or take orders", async () => {
     const r = await t.post('/receipts', delivery.token, {
-      receipt_date: today(), manufacturer_id: fixture.manufacturerId, vehicle_no: 'TN01',
-      lines: [{ item_id: fixture.itemId, mrp: 150, expiry: month(6), qty: 5, cost_per_box: 1 }],
+      receipt_date: today(), supplier_invoice_no: 'SUP-1', supplier_invoice_date: today(), manufacturer_id: fixture.manufacturerId, vehicle_no: 'TN01',
+      lines: [{ item_id: fixture.itemId, mrp: 150, expiry: month(6), qty: 5 }],
     });
     assert.equal(r.status, 403);
     assert.equal((await t.get('/credit-notes', delivery.token)).status, 403);

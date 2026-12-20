@@ -18,21 +18,21 @@ import { Dispatch } from './pages/Dispatch';
 import { Load } from './pages/Load';
 import { Invoices } from './pages/Invoices';
 import { CreditNotePrint, InvoicePrint, DeliveryNote } from './pages/Printables';
-import { ReceiveReturn, Returns } from './pages/Returns';
+import { Returns } from './pages/Returns';
 import { Reports } from './pages/Reports';
 
-const NAV: { to: string; label: string; cap?: Cap }[] = [
+const NAV: { to: string; label: string; cap?: Cap; or?: Cap }[] = [
   { to: '/', label: 'Dashboard', cap: 'dashboard.view' },
   { to: '/orders', label: 'Orders', cap: 'orders.create' },
   { to: '/dispatch', label: 'Dispatch', cap: 'dispatch.scan' },
   { to: '/invoices', label: 'Invoices', cap: 'invoices.view' },
-  { to: '/returns', label: 'Returns', cap: 'returns.receive' },
+  { to: '/returns', label: 'Returns', cap: 'returns.receive', or: 'returns.view' },
   { to: '/reports', label: 'Reports', cap: 'reports.view' },
-  { to: '/stock', label: 'Stock', cap: 'stock.view' },
+  { to: '/inventory', label: 'Inventory', cap: 'stock.view' },
   { to: '/receive', label: 'Receive', cap: 'stock.receive' },
   { to: '/rates', label: 'Rate Update', cap: 'rates.view' },
   { to: '/rate-approvals', label: 'Approvals', cap: 'rates.view' },
-  { to: '/items', label: 'Items', cap: 'items.group' },
+  { to: '/products', label: 'Products', cap: 'items.group' },
   { to: '/stores', label: 'Stores', cap: 'stores.view' },
 ];
 
@@ -74,7 +74,7 @@ export function App() {
         <div className="brand">{company}<small>Inventory</small></div>
         <button className="menu-toggle secondary" onClick={() => setMenuOpen(!menuOpen)} aria-expanded={menuOpen}>☰ Menu</button>
         <nav>
-          {NAV.filter((n) => can(n.cap)).map((n) => (
+          {NAV.filter((n) => can(n.cap) || (!!n.or && can(n.or))).map((n) => (
             <NavLink key={n.to} to={n.to} end={n.to === '/'}>{n.label}</NavLink>
           ))}
         </nav>
@@ -91,16 +91,17 @@ export function App() {
           {can('dispatch.scan') && <Route path="/loads/:id/sheet" element={<DeliveryNote />} />}
           {can('invoices.view') && <Route path="/invoices" element={<Invoices />} />}
           {can('invoices.view') && <Route path="/invoices/:id" element={<InvoicePrint />} />}
-          {can('returns.receive') && <Route path="/returns" element={<Returns />} />}
-          {can('returns.receive') && <Route path="/returns/:id/receive" element={<ReceiveReturn />} />}
-          {can('returns.receive') && <Route path="/credit-notes/:id" element={<CreditNotePrint />} />}
+          {(can('returns.receive') || can('returns.view')) && <Route path="/returns" element={<Returns />} />}
+          {(can('returns.receive') || can('returns.view')) && <Route path="/credit-notes/:id" element={<CreditNotePrint />} />}
           {can('reports.view') && <Route path="/reports" element={<Reports />} />}
-          {can('stock.view') && <Route path="/stock" element={<Stock />} />}
+          {can('stock.view') && <Route path="/inventory" element={<Stock />} />}
+          {can('stock.view') && <Route path="/stock" element={<Navigate to="/inventory" replace />} />}
           {can('stock.receive') && <Route path="/receive" element={<Receive />} />}
           {(can('stock.view') || can('stock.receive')) && <Route path="/receipts/:id/labels" element={<Labels />} />}
           {can('rates.view') && <Route path="/rates" element={<Rates />} />}
           {can('rates.view') && <Route path="/rate-approvals" element={<RateApprovals />} />}
-          {can('items.group') && <Route path="/items" element={<Items />} />}
+          {can('items.group') && <Route path="/products" element={<Items />} />}
+          {can('items.group') && <Route path="/items" element={<Navigate to="/products" replace />} />}
           {can('stores.view') && <Route path="/stores" element={<Stores />} />}
           {can('users.manage') && <Route path="/users" element={<Users />} />}
           {can('settings.manage') && <Route path="/settings" element={<Settings />} />}

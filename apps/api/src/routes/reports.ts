@@ -6,8 +6,7 @@ import { can, requireCap, type Cap } from '../auth.js';
 /**
  * Fixed reports (R38, design §7). Each returns { columns, rows }; the web page shows the table
  * and exports it to CSV. Access follows the role table: stock reports for staff who see stock,
- * sales/order/dispatch reports for admins, rep reports for reps (their own figures only),
- * cost and margin for admins with cost.view.
+ * sales/order/dispatch reports for admins, rep reports for reps (their own figures only).
  */
 type Col = { key: string; label: string; type?: 'int' | 'money' | 'date' | 'datetime' | 'pct' | 'text' };
 type Params = z.infer<typeof paramsSchema>;
@@ -33,10 +32,10 @@ const PERIOD = (col: string, i: number) => `($${i}::date IS NULL OR ${col} >= $$
 /** Reps only ever see their own orders (R12); admins may pick a rep. */
 const repFilter = (p: Params, req: FastifyRequest) => (can(req, 'orders.manage') ? p.rep_id ?? null : req.user.id);
 const SKU_JOINS = 'JOIN item i ON i.id = s.item_id JOIN manufacturer m ON m.id = i.manufacturer_id';
-const PACK = `i.unit AS packaging, i.content`;   // the item's two units (rule 18): packaging (BOX) and item pack (60 PAK)
+const PACK = `i.unit AS packaging, i.content`;   // the item's two units (rule 18): packaging (BOX) and unit (60 PAK)
 
 const c = (key: string, label: string, type?: Col['type']): Col => ({ key, label, type });
-const ITEM_COLS = [c('company', 'Company'), c('item_group', 'Group'), c('item', 'Item'), c('packaging', 'Packaging'), c('pack', 'Item pack'), c('mrp', 'MRP', 'money')];
+const ITEM_COLS = [c('company', 'Company'), c('item_group', 'Group'), c('item', 'Item'), c('packaging', 'Packaging'), c('pack', 'Unit'), c('mrp', 'MRP', 'money')];
 
 export const REPORTS: Record<string, Report> = {
   // ---------- Stock ----------
@@ -124,23 +123,6 @@ export const REPORTS: Record<string, Report> = {
          ORDER BY m.name, i.name`, [p.manufacturer_id ?? null]),
     }),
   },
-  'stock-value': {
-    title: 'Stock value at cost', group: 'Stock', cap: 'cost.view', params: ['manufacturer'],
-    note: 'Sellable, unexpired units × purchase cost per unit. Batches without a cost are counted separately.',
-    run: async (p) => ({
-      columns: [...ITEM_COLS, c('boxes', 'Qty', 'int'), c('value', 'Value at cost', 'money'), c('boxes_without_cost', 'Qty without cost', 'int')],
-      rows: await rows(pool, `
-        SELECT m.name AS company, i.item_group, i.name AS item, ${PACK} AS pack, s.mrp, sum(b.sellable_qty)::int AS boxes,
-               coalesce(sum(b.sellable_qty * b.cost_per_box), 0) AS value,
-               coalesce(sum(b.sellable_qty) FILTER (WHERE b.cost_per_box IS NULL), 0)::int AS boxes_without_cost
-          FROM batch b JOIN sku s ON s.id = b.sku_id ${SKU_JOINS}
-         WHERE b.sellable_qty > 0 AND NOT batch_is_expired(b.expiry_month) AND ($1::int IS NULL OR m.id = $1)
-         GROUP BY m.name, i.item_group, i.name, i.unit, i.content, s.mrp
-         ORDER BY m.name, i.name, s.mrp`, [p.manufacturer_id ?? null]),
-    }),
-  },
-
-  // ---------- Orders ----------
   'pending-reservations': {
     title: 'Pending reservations by district → area → store', group: 'Orders', cap: 'orders.manage', params: ['district'],
     run: async (p) => ({
@@ -271,10 +253,10 @@ export const REPORTS: Record<string, Report> = {
     }),
   },
   'credit-note-register': {
-    title: 'Credit note register', group: 'Sales', cap: 'orders.manage', params: ['period', 'district'],
+    title: 'Return invoice register', group: 'Sales', cap: 'orders.manage', params: ['period', 'district'],
     run: async (p) => ({
-      columns: [c('cn_no', 'Credit note'), c('cn_date', 'Date', 'date'), c('invoice_no', 'Invoice'), c('invoice_date', 'Invoice date', 'date'),
-        c('store_name', 'Store'), c('district', 'District'), c('boxes', 'Qty', 'int'), c('damaged', 'Damaged (written off)', 'int'), c('total', 'Credit', 'money'), c('received_by', 'Received by')],
+      columns: [c('cn_no', 'Return invoice'), c('cn_date', 'Date', 'date'), c('invoice_no', 'Invoice'), c('invoice_date', 'Invoice date', 'date'),
+        c('store_name', 'Store'), c('district', 'District'), c('boxes', 'Qty', 'int'), c('total', 'Paid', 'money'), c('received_by', 'Received by')],
       rows: await rows(pool, `
         SELECT cn.cn_no, cn.cn_date, v.invoice_no, v.invoice_date, v.store_name, v.district,
                (SELECT sum(received_qty) FROM return_line WHERE credit_note_id = cn.id)::int AS boxes,
@@ -286,28 +268,6 @@ export const REPORTS: Record<string, Report> = {
          ORDER BY cn.id`, [p.from ?? null, p.to ?? null, p.district_id ?? null]),
     }),
   },
-  margin: {
-    title: 'Margin by item', group: 'Sales', cap: 'cost.view', params: ['period', 'manufacturer'],
-    note: 'Invoiced units in the period, valued at invoice rate and at the cost of the batch each unit came from. Units from batches without a cost are left out of the margin.',
-    run: async (p) => ({
-      columns: [...ITEM_COLS.filter((x) => x.key !== 'item_group'), c('boxes', 'Qty sold', 'int'), c('sales', 'Sales', 'money'),
-        c('cost', 'Cost', 'money'), c('margin', 'Margin', 'money'), c('margin_pct', 'Margin %', 'pct'), c('boxes_without_cost', 'Qty without cost', 'int')],
-      rows: await rows(pool, `
-        SELECT il.manufacturer AS company, il.item_name AS item, il.packaging, il.pack, il.mrp, sum(x.qty)::int AS boxes, sum(x.qty * il.rate) AS sales,
-               sum(x.qty * b.cost_per_box) AS cost,
-               sum(x.qty * il.rate) FILTER (WHERE b.cost_per_box IS NOT NULL) - coalesce(sum(x.qty * b.cost_per_box), 0) AS margin,
-               round(100 * (sum(x.qty * il.rate) FILTER (WHERE b.cost_per_box IS NOT NULL) - coalesce(sum(x.qty * b.cost_per_box), 0))
-                     / nullif(sum(x.qty * il.rate) FILTER (WHERE b.cost_per_box IS NOT NULL), 0), 1) AS margin_pct,
-               coalesce(sum(x.qty) FILTER (WHERE b.cost_per_box IS NULL), 0)::int AS boxes_without_cost
-          FROM invoice_line_batch x JOIN invoice_line il ON il.id = x.invoice_line_id JOIN invoice v ON v.id = il.invoice_id
-          JOIN store st ON st.id = v.store_id AND st.active JOIN batch b ON b.id = x.batch_id JOIN sku s ON s.id = il.sku_id ${SKU_JOINS}
-         WHERE ${PERIOD('v.invoice_date', 1)} AND ($3::int IS NULL OR m.id = $3)
-         GROUP BY il.manufacturer, il.item_name, il.packaging, il.pack, il.mrp
-         ORDER BY margin DESC NULLS LAST`, [p.from ?? null, p.to ?? null, p.manufacturer_id ?? null]),
-    }),
-  },
-
-  // ---------- Reps ----------
   'rep-orders-by-month': {
     title: 'Rep orders by month', group: 'Reps', cap: 'orders.create', params: ['period', 'rep'],
     note: 'Submitted orders by submission month; cancelled and auto-reduced units are not counted.',
@@ -324,12 +284,12 @@ export const REPORTS: Record<string, Report> = {
   },
   'rep-commission': {
     title: 'Sales rep volume (for commission)', group: 'Reps', cap: 'reports.commission', params: ['period', 'rep'],
-    note: 'Per rep and item in the period: units ordered (by order date), invoiced (by invoice date) and returned (by credit-note date). Net = invoiced − returned. Commission itself is worked out outside the system.',
+    note: 'Per rep and item in the period: what the rep sold, net of returns — units invoiced (by invoice date) less units returned (by return-invoice date, so a return lowers the month it happens in). Ordered, invoiced and returned are shown after. Commission itself is worked out outside the system.',
     run: async (p, req) => ({
       columns: [c('rep', 'Rep'), c('company', 'Company'), c('item_group', 'Group'), c('item', 'Item'), c('mrp', 'MRP', 'money'),
+        c('net_boxes', 'Qty sold (net of returns)', 'int'), c('net_value', 'Value (net of returns)', 'money'),
         c('ordered', 'Ordered qty', 'int'), c('invoiced', 'Invoiced qty', 'int'), c('invoiced_value', 'Invoiced value', 'money'),
-        c('returned', 'Returned qty', 'int'), c('returned_value', 'Returned value', 'money'),
-        c('net_boxes', 'Net qty', 'int'), c('net_value', 'Net value', 'money')],
+        c('returned', 'Returned qty', 'int'), c('returned_value', 'Returned value', 'money')],
       rows: await rows(pool, `
         WITH x AS (
           SELECT o.rep_id, l.sku_id, (l.qty_ordered - l.qty_cancelled) AS ordered, 0 AS invoiced, 0::numeric AS invoiced_value, 0 AS returned, 0::numeric AS returned_value
