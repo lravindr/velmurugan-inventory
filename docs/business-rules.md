@@ -124,7 +124,8 @@
     records the user who did it.
 13. **Orders change only while open** (product owner, Dec 2026): the rep changes quantities
     or cancels until the Delivery Note is generated; after that only the Delivery Agent
-    can reduce or remove items. (Automatic reductions when stock falls short, R14, still
+    can reduce or remove items. A change simply changes the quantity — no history of
+    changes is shown (kept simple). (Automatic reductions when stock falls short, R14, still
     apply to open orders.)
 
 | Capability | Super Admin | Admin | Sales Rep | Receiving Agent | Delivery Agent |

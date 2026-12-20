@@ -27,7 +27,7 @@ const ORDER_JOINS = `
   JOIN app_user u ON u.id = o.rep_id
   LEFT JOIN load dn ON dn.order_id = o.id AND dn.status <> 'CANCELLED' LEFT JOIN app_user dna ON dna.id = dn.agent_id
   LEFT JOIN LATERAL (
-    SELECT count(*) AS lines, sum(l.qty_ordered) AS boxes, sum(l.qty_ordered - l.qty_invoiced - l.qty_cancelled) AS open_boxes,
+    SELECT count(*) AS lines, sum(l.qty_ordered - l.qty_cancelled) AS boxes, sum(l.qty_ordered - l.qty_invoiced - l.qty_cancelled) AS open_boxes,
            sum(l.qty_invoiced) AS invoiced_boxes, sum(l.auto_reduced) AS auto_reduced,
            sum((l.qty_ordered - l.qty_cancelled) * coalesce(l.rate_locked,
              CASE s.rate_tier WHEN 1 THEN k.r1 WHEN 2 THEN k.r2 ELSE k.r3 END, 0)) AS value

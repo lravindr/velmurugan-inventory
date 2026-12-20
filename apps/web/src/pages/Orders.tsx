@@ -12,6 +12,8 @@ export function orderStage(o: any): { text: string; tag: string } {
   if (o.delivery_note_status === 'OPEN') return { text: o.delivery_agent ? `loading · ${o.delivery_agent}` : 'with Delivery Agents', tag: 'grey' };
   return { text: 'open', tag: 'warn' };
 }
+/** What is on an order line now. */
+const qtyNow = (l: any) => l.qty_ordered - l.qty_cancelled;
 const Stage = ({ o }: { o: any }) => { const st = orderStage(o); return <span className={`tag ${st.tag}`}>{st.text}</span>; };
 
 export function Orders() {
@@ -61,13 +63,13 @@ export function Orders() {
           <div className="table-wrap">
             <table className="grid">
               <thead><tr><th>Order</th><th>Date</th><th>Store</th><th>Area</th><th>District</th><th>Rep</th>
-                <th className="n">Qty</th><th className="n">Open</th><th className="n">Value ₹</th><th>Stage</th></tr></thead>
+                <th className="n">Qty</th><th className="n">Value ₹</th><th>Stage</th></tr></thead>
               <tbody>
                 {data.map((o: any) => (
                   <tr key={o.id} className={'click' + (o.stale ? ' pending' : '')} onClick={() => setOpenId(o.id)}>
                     <td>{o.order_no}</td><td>{fmtDateTime(o.submitted_at ?? o.created_at)}</td>
                     <td>{o.store}</td><td>{o.area}</td><td>{o.district}</td><td>{o.rep}</td>
-                    <td className="n">{num(o.boxes)}</td><td className="n">{num(o.open_boxes)}</td><td className="n">{money(o.value)}</td>
+                    <td className="n">{num(o.boxes)}</td><td className="n">{money(o.value)}</td>
                     <td><Stage o={o} />
                       {o.stale && <span className="tag warn" style={{ marginLeft: 4 }}>old</span>}
                       {o.auto_reduced > 0 && <span className="tag bad" style={{ marginLeft: 4 }}>reduced</span>}</td>
@@ -122,15 +124,13 @@ function OrderDetail({ id, onClose, onChanged, onEdit }: { id: number; onClose: 
           <p className="muted">{o.can_change ? 'Everything on this order is reserved. Generate the Delivery Note when the customer confirms; after that it can\'t be changed.'
             : o.delivery_note_status === 'OPEN' ? 'With the Delivery Agents: they load it and may reduce or remove items, then confirm it.'
             : o.delivery_note_status === 'LOADED' ? 'Loaded and confirmed. Generate the invoice for what was loaded.' : ''}</p>
+          {/* Kept simple (product owner, Dec 2026): what is on the order now, no change history. */}
           {phone ? (
             <div className="cards">
-              {o.lines.map((l: any) => (
-                <div key={l.id} className={'card' + (l.auto_reduced ? ' pending' : '')}>
-                  <div className="line"><span className="t">{l.item}</span><b>₹{money((l.qty_ordered - l.qty_cancelled) * (l.rate ?? 0))}</b></div>
-                  <div className="s">{l.manufacturer} · MRP {num(l.mrp)} · {num(l.qty_ordered)} × ₹{money(l.rate)}{!l.rate_is_locked && ' *'}</div>
-                  <div className="s">open <b>{num(l.open_qty)}</b>{l.qty_invoiced ? ` · invoiced ${num(l.qty_invoiced)}` : ''}
-                    {l.qty_cancelled ? ` · cancelled ${num(l.qty_cancelled)}` : ''}{l.on_open_load ? ` · on Delivery Note ${num(l.on_open_load)}` : ''}
-                    {l.auto_reduced > 0 && <span className="tag bad" style={{ marginLeft: 4 }}>auto-cut {num(l.auto_reduced)}</span>}</div>
+              {o.lines.filter((l: any) => qtyNow(l) > 0).map((l: any) => (
+                <div key={l.id} className="card">
+                  <div className="line"><span className="t">{l.item}</span><b>₹{money(qtyNow(l) * (l.rate ?? 0))}</b></div>
+                  <div className="s">{l.manufacturer} · {packLine(l)} · MRP {num(l.mrp)} · {num(qtyNow(l))} × ₹{money(l.rate)}</div>
                 </div>
               ))}
               <div className="line" style={{ padding: '4px 2px', fontSize: 16 }}><b>Total</b><b>₹{money(o.value)}</b></div>
@@ -138,21 +138,18 @@ function OrderDetail({ id, onClose, onChanged, onEdit }: { id: number; onClose: 
           ) : (
           <div className="table-wrap">
             <table className="grid">
-              <thead><tr><th>Company</th><th>Item</th><th className="n">MRP</th><th className="n">Ordered</th><th className="n">Invoiced</th>
-                <th className="n">Cancelled</th><th className="n">Open</th><th className="n">On Delivery Note</th><th className="n">Rate</th><th className="n">Amount</th></tr></thead>
+              <thead><tr><th>Company</th><th>Item</th><th>Packaging</th><th>Unit</th><th className="n">MRP</th><th className="n">Qty</th>
+                <th className="n">Rate</th><th className="n">Amount</th></tr></thead>
               <tbody>
-                {o.lines.map((l: any) => (
-                  <tr key={l.id} className={l.auto_reduced ? 'pending' : ''}>
-                    <td>{l.manufacturer}</td><td>{l.item}</td><td className="n">{num(l.mrp)}</td><td className="n">{num(l.qty_ordered)}</td>
-                    <td className="n">{num(l.qty_invoiced) || ''}</td>
-                    <td className="n">{l.qty_cancelled ? num(l.qty_cancelled) : ''}{l.auto_reduced > 0 && <span className="tag bad" title="Cut because stock went down" style={{ marginLeft: 4 }}>auto {num(l.auto_reduced)}</span>}</td>
-                    <td className="n"><b>{num(l.open_qty)}</b></td><td className="n">{l.on_open_load ? num(l.on_open_load) : ''}</td>
-                    <td className="n">{money(l.rate)}{!l.rate_is_locked && <span className="muted"> *</span>}</td>
-                    <td className="n">{money((l.qty_ordered - l.qty_cancelled) * (l.rate ?? 0))}</td>
+                {o.lines.filter((l: any) => qtyNow(l) > 0).map((l: any) => (
+                  <tr key={l.id}>
+                    <td>{l.manufacturer}</td><td>{l.item}</td><td>{packaging(l)}</td><td>{pack(l)}</td><td className="n">{num(l.mrp)}</td>
+                    <td className="n"><b>{num(qtyNow(l))}</b></td><td className="n">{money(l.rate)}</td>
+                    <td className="n">{money(qtyNow(l) * (l.rate ?? 0))}</td>
                   </tr>
                 ))}
               </tbody>
-              <tfoot><tr><td colSpan={9} className="n"><b>Total</b></td><td className="n"><b>₹{money(o.value)}</b></td></tr></tfoot>
+              <tfoot><tr><td colSpan={7} className="n"><b>Total</b></td><td className="n"><b>₹{money(o.value)}</b></td></tr></tfoot>
             </table>
           </div>
           )}

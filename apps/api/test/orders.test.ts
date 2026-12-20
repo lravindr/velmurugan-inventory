@@ -46,8 +46,12 @@ describe('an order reserves the moment a line is added (R1, R2, R21)', () => {
     assert.equal(over.status, 409);
     assert.equal(over.body.details[0].reason, 'not enough stock');
     assert.equal((await stock(f.skuId)).reserved_qty, 5, 'unchanged');
+    assert.equal((await set(3)).status, 200);
+    const line = (await order(r.orderId, rep.token)).body.lines[0];
+    assert.deepEqual([line.qty_ordered, line.qty_cancelled], [3, 0], 'a change just changes the quantity, no history');
     assert.equal((await set(0)).status, 200);
     assert.equal((await stock(f.skuId)).reserved_qty, 0, '0 removes the line and releases it');
+    assert.equal((await order(r.orderId, rep.token)).body.lines.length, 0);
   });
 
   it('merges repeated items and drops zero quantities', async () => {

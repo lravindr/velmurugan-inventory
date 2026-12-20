@@ -151,10 +151,13 @@ export async function editSubmittedOrder(c: pg.PoolClient, order: any, input: Li
       await c.query('INSERT INTO order_line (order_id, sku_id, qty_ordered, rate_tier, rate_locked) VALUES ($1, $2, $3, $4, $5)',
         [order.id, ch.sku_id, ch.delta, order.rate_tier, rate]);
     } else if (ch.delta > 0) {
-      // More of an existing line: same locked price; earlier cancellations stay in the history.
+      // More of an existing line: same locked price.
       await c.query('UPDATE order_line SET qty_ordered = qty_ordered + $2 WHERE id = $1', [ch.line.id, ch.delta]);
+    } else if (ch.line.qty_ordered + ch.delta === 0) {
+      await c.query('DELETE FROM order_line WHERE id = $1', [ch.line.id]);   // taken off the order
     } else {
-      await c.query('UPDATE order_line SET qty_cancelled = qty_cancelled + $2 WHERE id = $1', [ch.line.id, -ch.delta]);
+      // A change simply changes the quantity: no history is kept (product owner, Dec 2026 — keep it simple).
+      await c.query('UPDATE order_line SET qty_ordered = qty_ordered + $2 WHERE id = $1', [ch.line.id, ch.delta]);
     }
   }
   await refreshOrderStatus(c, order.id);

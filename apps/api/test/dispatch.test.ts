@@ -137,7 +137,7 @@ describe('the Delivery Agent reduces or removes items, then confirms (R3c)', () 
     assert.equal((await set(3)).status, 200);
     assert.deepEqual([(await stock(f.skuId)).reserved_qty, (await stock(f.skuId)).available_qty], [3, 7], 'two released');
     const o = (await t.get(`/orders/${orderId}`, rep.token)).body;
-    assert.deepEqual([o.lines[0].qty_cancelled, o.lines[0].open_qty], [2, 3]);
+    assert.deepEqual([o.lines[0].qty_ordered, o.lines[0].qty_cancelled, o.lines[0].open_qty], [3, 0, 3], 'the quantity simply goes down, no history');
   });
 
   it('confirming needs every line scanned in full; then nothing more can be scanned or changed', async () => {
