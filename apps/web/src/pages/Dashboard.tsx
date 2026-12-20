@@ -25,8 +25,6 @@ export function Dashboard() {
         {can('returns.receive') && <Tile value={num(a.returns_to_receive)} label="Returns waiting to be received" warn={a.returns_to_receive > 0} to="/returns" />}
         {can('items.manage') && <Tile value={num(a.receipt_requests_pending)} label="Receipts waiting for your approval"
           warn={a.receipt_requests_pending > 0} to="/rate-approvals" />}
-        {can('rates.view') && <Tile value={num(a.rate_requests_pending)} label={can('rates.manage') ? 'Price changes waiting for your approval' : 'Price changes waiting for approval'}
-          warn={a.rate_requests_pending > 0} to="/rate-approvals" />}
         {can('rates.view') && <Tile value={num(a.unrated_in_stock)} label="New MRPs in stock without rates" warn={a.unrated_in_stock > 0} to="/rates" />}
       </div>
 

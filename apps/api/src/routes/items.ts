@@ -40,13 +40,6 @@ export async function setRates(c: Db, skuId: number, b: { r1: number; r2: number
   await audit(c, userId, 'SET_RATES', 'sku', skuId, { before: { r1: sku.r1, r2: sku.r2, r3: sku.r3 }, after: b });
 }
 
-async function pendingRequest(c: Db, id: number) {
-  const r = await one(c, 'SELECT * FROM rate_request WHERE id = $1 FOR UPDATE', [id]);
-  if (!r) throw notFound('Rate request');
-  if (r.status !== 'PENDING') throw new HttpError(409, `This request was already ${r.status.toLowerCase()}`);
-  return r;
-}
-
 export async function itemRoutes(app: FastifyInstance) {
   app.get('/manufacturers', async (req) => {
     requireCap(req, 'items.view');
@@ -183,13 +176,10 @@ export async function itemRoutes(app: FastifyInstance) {
     return rows(pool, `
       SELECT s.id, s.mrp, s.r1, s.r2, s.r3, s.rates_set_at, u.full_name AS rates_set_by,
              i.id AS item_id, i.name AS item, i.unit, i.content, i.item_group, m.name AS manufacturer,
-             st.physical_qty, st.reserved_qty, st.physical_qty - st.reserved_qty AS available_qty,
-             rr.id AS request_id, rr.r1 AS req_r1, rr.r2 AS req_r2, rr.r3 AS req_r3, ru.full_name AS req_by
+             st.physical_qty, st.reserved_qty, st.physical_qty - st.reserved_qty AS available_qty
         FROM sku s JOIN item i ON i.id = s.item_id JOIN manufacturer m ON m.id = i.manufacturer_id
         JOIN sku_stock st ON st.sku_id = s.id
         LEFT JOIN app_user u ON u.id = s.rates_set_by
-        LEFT JOIN rate_request rr ON rr.sku_id = s.id AND rr.status = 'PENDING'
-        LEFT JOIN app_user ru ON ru.id = rr.requested_by
        WHERE ($1::boolean IS NOT TRUE OR s.r1 IS NULL)
          AND ($2::int IS NULL OR i.manufacturer_id = $2)
          AND ($3::text IS NULL OR i.name ILIKE '%' || $3 || '%' OR i.item_group ILIKE '%' || $3 || '%')
@@ -200,89 +190,13 @@ export async function itemRoutes(app: FastifyInstance) {
   });
 
   // Setting R1/R2/R3 makes the SKU orderable; affects only orders submitted afterwards (R21).
-  // Super Admin only; Sales Admins propose changes for approval instead (R11a).
+  // Super Admin only (R11a); Admins only see them.
   app.put('/skus/:id/rates', async (req) => {
     requireCap(req, 'rates.manage');
     const id = Number((req.params as any).id);
     const b = parseRates(req.body);
     await tx((c) => setRates(c, id, b, req.user.id));
     return { ok: true };
-  });
-
-  // Rate approvals (R11a): a Sales Admin proposes, a Super Admin approves or rejects.
-  app.post('/skus/:id/rate-requests', async (req) => {
-    requireCap(req, 'rates.propose');
-    const id = Number((req.params as any).id);
-    const b = parseRates(req.body);
-    return tx(async (c) => {
-      const sku = await one(c, 'SELECT r1, r2, r3 FROM sku WHERE id = $1 FOR UPDATE', [id]);
-      if (!sku) throw notFound('SKU');
-      if (sku.r1 === b.r1 && sku.r2 === b.r2 && sku.r3 === b.r3) throw new HttpError(400, 'These are already the current rates');
-      // A new proposal replaces the pending one for the same item + MRP.
-      const replaced = await one(c, `UPDATE rate_request SET status = 'WITHDRAWN', decided_by = $2, decided_at = now()
-                                      WHERE sku_id = $1 AND status = 'PENDING' RETURNING id`, [id, req.user.id]);
-      const r = await one(c, `INSERT INTO rate_request (sku_id, r1, r2, r3, old_r1, old_r2, old_r3, requested_by)
-                              VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
-        [id, b.r1, b.r2, b.r3, sku.r1, sku.r2, sku.r3, req.user.id]);
-      await audit(c, req.user.id, 'PROPOSE_RATES', 'sku', id,
-        { request_id: r.id, replaces: replaced?.id ?? null, before: { r1: sku.r1, r2: sku.r2, r3: sku.r3 }, proposed: b });
-      return r;
-    });
-  });
-
-  app.get('/rate-requests', async (req) => {
-    requireCap(req, 'rates.view');
-    const q = z.object({ status: z.enum(['PENDING', 'APPROVED', 'REJECTED', 'WITHDRAWN', 'DECIDED']).default('PENDING') }).parse(req.query);
-    return rows(pool, `
-      SELECT rr.id, rr.sku_id, rr.r1, rr.r2, rr.r3, rr.old_r1, rr.old_r2, rr.old_r3, rr.status, rr.requested_at,
-             rr.decided_at, rr.reject_reason, rq.full_name AS requested_by, rr.requested_by AS requested_by_id,
-             dc.full_name AS decided_by, s.mrp, s.r1 AS cur_r1, s.r2 AS cur_r2, s.r3 AS cur_r3,
-             i.name AS item, i.unit, i.content, i.item_group, m.name AS manufacturer,
-             st.physical_qty - st.reserved_qty AS available_qty
-        FROM rate_request rr JOIN sku s ON s.id = rr.sku_id JOIN item i ON i.id = s.item_id
-        JOIN manufacturer m ON m.id = i.manufacturer_id JOIN sku_stock st ON st.sku_id = s.id
-        JOIN app_user rq ON rq.id = rr.requested_by LEFT JOIN app_user dc ON dc.id = rr.decided_by
-       WHERE CASE WHEN $1 = 'DECIDED' THEN rr.status <> 'PENDING' ELSE rr.status = $1 END
-       ORDER BY CASE WHEN $1 = 'PENDING' THEN rr.requested_at END, rr.decided_at DESC NULLS LAST
-       LIMIT 500`, [q.status]);
-  });
-
-  app.post('/rate-requests/:id/approve', async (req) => {
-    requireCap(req, 'rates.manage');
-    const id = Number((req.params as any).id);
-    return tx(async (c) => {
-      const r = await pendingRequest(c, id);
-      await setRates(c, r.sku_id, { r1: r.r1, r2: r.r2, r3: r.r3 }, req.user.id);
-      await c.query("UPDATE rate_request SET status = 'APPROVED', decided_by = $2, decided_at = now() WHERE id = $1", [id, req.user.id]);
-      await audit(c, req.user.id, 'APPROVE_RATES', 'rate_request', id, { sku_id: r.sku_id, requested_by: r.requested_by });
-      return { ok: true };
-    });
-  });
-
-  app.post('/rate-requests/:id/reject', async (req) => {
-    requireCap(req, 'rates.manage');
-    const id = Number((req.params as any).id);
-    const b = z.object({ reason: z.string().trim().min(1, 'Give a reason for rejecting') }).parse(req.body);
-    return tx(async (c) => {
-      const r = await pendingRequest(c, id);
-      await c.query("UPDATE rate_request SET status = 'REJECTED', decided_by = $2, decided_at = now(), reject_reason = $3 WHERE id = $1",
-        [id, req.user.id, b.reason]);
-      await audit(c, req.user.id, 'REJECT_RATES', 'rate_request', id, { sku_id: r.sku_id, reason: b.reason });
-      return { ok: true };
-    });
-  });
-
-  // The proposer (or any Super Admin) can withdraw a pending proposal.
-  app.post('/rate-requests/:id/withdraw', async (req) => {
-    requireCap(req, 'rates.view');
-    const id = Number((req.params as any).id);
-    return tx(async (c) => {
-      const r = await pendingRequest(c, id);
-      if (r.requested_by !== req.user.id && !can(req, 'rates.manage')) throw new HttpError(403, 'Only the person who proposed it can withdraw it');
-      await c.query("UPDATE rate_request SET status = 'WITHDRAWN', decided_by = $2, decided_at = now() WHERE id = $1", [id, req.user.id]);
-      await audit(c, req.user.id, 'WITHDRAW_RATES', 'rate_request', id, { sku_id: r.sku_id });
-      return { ok: true };
-    });
   });
 
 }

@@ -58,10 +58,10 @@
 10. **Five personas, one per user:** Super Admin, Admin, Sales Rep, Receiving Agent,
     Delivery Agent (product owner, Dec 2026). A user has exactly one.
     - **Super Admin:** everything — users, settings, rates;
-      sets R1/R2/R3 (Rate Update); approves every receipt and every Admin price proposal;
+      sets R1/R2/R3 (Rate Update); approves every receipt (Approvals);
       Items (inactive items, fixes);
       Near expiry and write-offs; the commission report.
-    - **Admin:** Dashboard; everyone's orders; stores and areas; price proposals (Rate
+    - **Admin:** Dashboard; everyone's orders; stores and areas; rates to view (Rate
       Update, R11a); **item grouping**; invoices; reports (sales, stock).
     - **Sales Rep** (sometimes called "Sales Admin"): talks to customers, takes orders and adds new stores (R41);
       sees only their own orders. Generates each order's **Delivery Note** and, once the
@@ -79,12 +79,10 @@
       screens. They see the waiting Delivery Notes and the ones they took.
 11. **Rates are Super Admin only.** Others can see rates but not
     change them directly.
-11a. **Price approvals.** An Admin can *propose* R1/R2/R3 for an item + MRP from
-    Rate Update; the proposal lands on the Super Admin's **Approvals** page and
-    nothing changes until a Super Admin approves it (rejecting needs a reason, which the
-    proposer sees). One pending proposal per item + MRP (a newer one replaces it); the
-    proposer can withdraw it. A Super Admin's own edits apply directly, also while approving
-    a receipt. Every proposal, approval and rejection is in the activity log.
+11a. **No price proposals** (product owner, Dec 2026). Rates are set when goods arrive: the
+    Super Admin gives a new item or new MRP its R1/R2/R3 while approving the receipt (R11b).
+    Later changes (a discount, a revision) are made by the Super Admin on Rate Update and apply
+    directly. Admins only see rates. Every change is in the activity log.
 11b. **Goods are labelled as they are unloaded; the Super Admin approves the prices**
     (product owner, Dec 2026). The Receiving Agent enters each line (product and manufacturer,
     MRP, expiry, quantity; no cost, R19) — new items and manufacturers are created there — and
@@ -133,8 +131,8 @@
 | Users, personas, company settings | ✓ | | | | |
 | Items (edit, inactive), retire manufacturers | ✓ | | | | |
 | Item grouping | ✓ | ✓ | | | |
-| Rate Update (R1/R2/R3) | ✓ | view, propose (R11a) | | | |
-| Approve price proposals, and receipt prices (releases the stock) | ✓ | | | | |
+| Rate Update (R1/R2/R3) | ✓ | view (R11a) | | | |
+| Approvals: receipt prices (releases the stock) | ✓ | | | | |
 | Near expiry and expired write-offs (dashboard) | ✓ | | | | |
 | Stores, areas, districts | ✓ | ✓ | add (stores at R1) | | |
 | Receive and label stock (orderable after price approval) | ✓ | | | ✓ | |

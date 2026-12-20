@@ -31,7 +31,7 @@ const NAV: NavItem[] = [
   { to: '/dispatch', label: 'Dispatch', cap: 'dispatch.scan', group: 'Warehouse' },
   { to: '/returns', label: 'Returns', cap: 'returns.receive', or: 'returns.view', group: 'Warehouse' },
   { to: '/rates', label: 'Rate Update', cap: 'rates.view', group: 'Prices' },
-  { to: '/rate-approvals', label: 'Approvals', cap: 'rates.view', group: 'Prices' },
+  { to: '/rate-approvals', label: 'Approvals', cap: 'items.manage', group: 'Prices' },
   { to: '/reports', label: 'Reports', cap: 'reports.view' },
 ];
 /** Up to this many tabs stay a plain row (Sales Rep, the agents); more are grouped into drop-down menus. */
@@ -134,7 +134,7 @@ export function App() {
           {can('stock.receive') && <Route path="/receive" element={<Receive />} />}
           {(can('stock.view') || can('stock.receive')) && <Route path="/receipts/:id/labels" element={<Labels />} />}
           {can('rates.view') && <Route path="/rates" element={<Rates />} />}
-          {can('rates.view') && <Route path="/rate-approvals" element={<RateApprovals />} />}
+          {can('items.manage') && <Route path="/rate-approvals" element={<RateApprovals />} />}
           {can('stock.view') && <Route path="/products" element={<Navigate to="/inventory" replace />} />}
           {can('stock.view') && <Route path="/items" element={<Navigate to="/inventory" replace />} />}
           {can('stores.view') && <Route path="/stores" element={<Stores />} />}

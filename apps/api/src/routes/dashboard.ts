@@ -27,7 +27,6 @@ export async function dashboardRoutes(app: FastifyInstance) {
       SELECT (SELECT count(*) FROM batch WHERE batch_is_expired(expiry_month) AND sellable_qty > 0)::int AS expired_batches,
              (SELECT count(*) FROM sku s JOIN sku_stock st ON st.sku_id = s.id
                WHERE s.r1 IS NULL AND st.physical_qty > 0)::int AS unrated_in_stock,
-             (SELECT count(*) FROM rate_request WHERE status = 'PENDING')::int AS rate_requests_pending,
              (SELECT count(*) FROM receipt_request WHERE status = 'PENDING')::int AS receipt_requests_pending,
              (SELECT count(*) FROM credit_note WHERE status = 'RECORDED')::int AS returns_to_receive,
              (SELECT coalesce(sum(physical_qty), 0) FROM sku_stock)::int AS total_boxes,
