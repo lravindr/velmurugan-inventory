@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom';
 import { useState } from 'react';
 import { api, num, qs, useLoad } from '../api';
-import { Empty, ErrorBox, GroupSelect, Loading, Modal, NumberInput, Section, useAction, useCan } from '../components';
+import { Empty, ErrorBox, GroupSelect, Loading, Modal, NumberInput, Section, useAction, useCan, ItemPackInput, PackagingSelect, useItemUnits } from '../components';
 
 export function Items() {
   const can = useCan();
@@ -110,6 +110,7 @@ function SetGroup({ ids, manufacturerId, onDone }: { ids: number[]; manufacturer
 function ItemForm({ item, manufacturers, onClose, onSaved }: { item: any; manufacturers: any[]; onClose: () => void; onSaved: () => void }) {
   const [f, setF] = useState({ ...item, min_stock: item.min_stock ?? '' });
   const { busy, error, run } = useAction();
+  const units = useItemUnits();
   // Admins and Super Admins can change the group at any time (R11d).
   // Suggest the manufacturer's existing groups so "Double Egg" isn't retyped as "Double egg".
   const groups = useLoad(() => (f.manufacturer_id ? api(`/item-groups${qs({ manufacturer_id: f.manufacturer_id })}`) : Promise.resolve([])),
@@ -127,8 +128,8 @@ function ItemForm({ item, manufacturers, onClose, onSaved }: { item: any; manufa
       <div className="form">
         <label>Manufacturer</label><b>{manufacturers.find((m) => m.id === Number(f.manufacturer_id))?.name}</b>
         <label>Item name</label><input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} autoFocus />
-        <label>Packaging</label><input value={f.unit} onChange={(e) => setF({ ...f, unit: e.target.value.toUpperCase() })} placeholder="BOX" />
-        <label>Item pack</label><input value={f.content} onChange={(e) => setF({ ...f, content: e.target.value })} placeholder="60 PAK" />
+        <label>Packaging</label><span><PackagingSelect value={f.unit} units={units} onChange={(v) => setF({ ...f, unit: v })} /></span>
+        <label>Item pack</label><span><ItemPackInput value={f.content} units={units} onChange={(v) => setF({ ...f, content: v })} /></span>
         <label>Group</label>
         <input value={f.item_group} onChange={(e) => setF({ ...f, item_group: e.target.value })} placeholder="e.g. Double Egg" list="item-groups" />
         <datalist id="item-groups">{groups.data?.map((g: any) => <option key={g.name} value={g.name} />)}</datalist>

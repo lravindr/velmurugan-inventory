@@ -170,7 +170,8 @@ All cells confirmed by the product owner (Dec 2026).
     whole units of the item's **packaging** (e.g. BOX) — what is received, labelled and scanned.
     Each item also has its **item pack**, what one packaging holds (e.g. 60 PAK). Screens,
     documents and reports show both side by side as **Packaging** and **Item pack** (labels and
-    phone lists: "BOX · 60 PAK"). Quantities are headed **Qty**. No loose sales or unit
+    phone lists: "BOX · 60 PAK"). Quantities are headed **Qty**. Both are picked from dropdowns of the
+    units in use (item pack = a count plus a unit), with "Other…" for a new unit. No loose sales or unit
     conversion. Each unit has its own label code (R29a). (Product owner, Dec 2026.)
 19. **Purchase cost per batch** is entered by the Receiving Agent on every receipt line (cost
     per box, required) and checked by the Super Admin on approval (R11b). Cost figures are

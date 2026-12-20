@@ -389,3 +389,18 @@ describe('price approvals (Admin proposes, Super Admin approves)', () => {
     assert.equal((await t.post(`/skus/${skuId}/rate-requests`, wh.token, { r1: 1, r2: 1, r3: 1 })).status, 403);
   });
 });
+
+describe('item units (rule 18)', () => {
+  it('offers packaging and item-pack units in use, most used first, then common ones', async () => {
+    const wh = await t.makeUser('RECEIVING');
+    const { manufacturerId } = await t.makeItem();
+    for (const content of ['24 TUB', '12 TUB', '6 TUB']) {
+      await t.post('/items', t.adminToken, { manufacturer_id: manufacturerId, name: t.unique('Unit item '), unit: 'CRATE', content });
+    }
+    const u = (await t.get('/item-units', wh.token)).body;
+    assert.ok(u.packaging.includes('BOX') && u.packaging.includes('CRATE'));
+    assert.ok(u.pack.indexOf('TUB') < u.pack.indexOf('KG'), 'units in use come before the common list');
+    assert.ok(u.pack.includes('JAR'), 'the count is not part of the unit');
+    assert.ok(!u.pack.some((x: string) => /^\d/.test(x)));
+  });
+});

@@ -168,3 +168,49 @@ export function WriteOffButton({ onConfirm, busy, qty }: { onConfirm: () => void
     </span>
   );
 }
+
+/** An item pack is a count and a unit, e.g. "60 PAK". */
+export const splitPack = (content: string) => {
+  const m = /^\s*(\d+(?:\.\d+)?)\s*(.*)$/.exec(content ?? '');
+  return m ? { count: m[1], unit: m[2].trim().toUpperCase() } : { count: '', unit: (content ?? '').trim().toUpperCase() };
+};
+export const joinPack = (count: string, unit: string) => [count, unit].filter(Boolean).join(' ');
+
+/** Choices for an item's two units (rule 18), from what is in use. */
+export function useItemUnits() {
+  return useLoad(() => api<{ packaging: string[]; pack: string[] }>('/item-units'), []).data ?? { packaging: ['BOX'], pack: [] };
+}
+
+const OTHER = '__other';
+/** A dropdown of units with "Other…" for one that isn't listed yet. */
+function UnitSelect({ value, options, onChange, label, width }: { value: string; options: string[]; onChange: (v: string) => void; label: string; width: number }) {
+  const list = value && !options.includes(value) ? [value, ...options] : options;
+  return (
+    <select value={value} aria-label={label} title={label} style={{ width }}
+      onChange={(e) => {
+        if (e.target.value !== OTHER) return onChange(e.target.value);
+        const v = window.prompt(`New ${label.toLowerCase()} (for example ${options[0] ?? 'BOX'})`)?.trim().toUpperCase();
+        if (v) onChange(v);
+      }}>
+      {!value && <option value="">{label}…</option>}
+      {list.map((u) => <option key={u} value={u}>{u}</option>)}
+      <option value={OTHER}>Other…</option>
+    </select>
+  );
+}
+
+/** Packaging dropdown (BOX, CASE…). */
+export function PackagingSelect({ value, onChange, units }: { value: string; onChange: (v: string) => void; units: { packaging: string[] } }) {
+  return <UnitSelect value={value} options={units.packaging} onChange={onChange} label="Packaging" width={90} />;
+}
+
+/** Item pack: how many, and a unit dropdown — e.g. [60] [PAK ▾]. */
+export function ItemPackInput({ value, onChange, units }: { value: string; onChange: (v: string) => void; units: { pack: string[] } }) {
+  const { count, unit } = splitPack(value);
+  return (
+    <span className="row" style={{ gap: 4, flexWrap: 'nowrap' }}>
+      <NumberInput value={count} onChange={(c) => onChange(joinPack(c, unit))} placeholder="60" aria-label="How many in one packaging" style={{ width: 52 }} />
+      <UnitSelect value={unit} options={units.pack} onChange={(u) => onChange(joinPack(count, u))} label="Unit" width={82} />
+    </span>
+  );
+}
