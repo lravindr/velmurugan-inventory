@@ -7,7 +7,6 @@ import { Dashboard } from './pages/Dashboard';
 import { Stock } from './pages/Stock';
 import { Receive } from './pages/Receive';
 import { Labels } from './pages/Labels';
-import { Rates } from './pages/Rates';
 import { RateApprovals } from './pages/RateApprovals';
 import { Stores } from './pages/Stores';
 import { Users } from './pages/Users';
@@ -30,7 +29,6 @@ const NAV: NavItem[] = [
   { to: '/receive', label: 'Receive', cap: 'stock.receive', group: 'Warehouse' },
   { to: '/dispatch', label: 'Dispatch', cap: 'dispatch.scan', group: 'Warehouse' },
   { to: '/returns', label: 'Returns', cap: 'returns.receive', or: 'returns.view', group: 'Warehouse' },
-  { to: '/rates', label: 'Rate Update', cap: 'rates.view', group: 'Prices' },
   { to: '/rate-approvals', label: 'Approvals', cap: 'items.manage', group: 'Prices' },
   { to: '/reports', label: 'Reports', cap: 'reports.view' },
 ];
@@ -133,7 +131,7 @@ export function App() {
           {can('stock.view') && <Route path="/stock" element={<Navigate to="/inventory" replace />} />}
           {can('stock.receive') && <Route path="/receive" element={<Receive />} />}
           {(can('stock.view') || can('stock.receive')) && <Route path="/receipts/:id/labels" element={<Labels />} />}
-          {can('rates.view') && <Route path="/rates" element={<Rates />} />}
+          {can('stock.view') && <Route path="/rates" element={<Navigate to="/inventory" replace />} />}
           {can('items.manage') && <Route path="/rate-approvals" element={<RateApprovals />} />}
           {can('stock.view') && <Route path="/products" element={<Navigate to="/inventory" replace />} />}
           {can('stock.view') && <Route path="/items" element={<Navigate to="/inventory" replace />} />}

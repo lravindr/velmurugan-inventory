@@ -114,12 +114,13 @@ const truckHeader = (t: any) => ({
 });
 
 /**
- * Puts the goods into stock as the truck is unloaded (R11b): batch numbers, box codes and labels at once. A Receiving
- * Agent's boxes wait for the Super Admin, who approves the prices and so releases them for reservation; a Super
- * Admin's own boxes are released straight away. Each send is one approval record.
+ * Puts the goods into stock as the truck is unloaded (R11b): batch numbers, box codes and labels at once. The boxes wait
+ * for the Super Admin, who sets R1/R2/R3 on Approvals and so releases them for reservation — also for a receipt the
+ * Super Admin entered themselves, since Approvals is the only place rates are set (product owner, Dec 2026). Each send
+ * is one approval record.
  */
 async function receiveGoods(c: pg.PoolClient, req: FastifyRequest, body: ReceiptBody, truck?: any) {
-  const approved = can(req, 'items.manage');
+  const approved = false;
   const receipt = await postReceipt(c, req.user.id, body, undefined, truck, approved);
   const posted = receipt.batches.map((bt: any) => ({ batch_id: bt.id, qty: bt.qty, first_box: bt.first_box }));
   const r = await one(c,
@@ -234,8 +235,8 @@ export async function receiptRoutes(app: FastifyInstance) {
   });
 
   /**
-   * Approve (R11b): the Super Admin only confirms or changes R1/R2/R3 — required where the item + MRP has no rates yet —
-   * and so releases the boxes for reservation. The goods are already in stock and labelled, so nothing else changes.
+   * Approve (R11b): the Super Admin keeps each line's current R1/R2/R3 or sets new ones — required where the item + MRP
+   * has no rates yet — and so releases the boxes for reservation. This is the only place rates are set or changed. The goods are already in stock and labelled, so nothing else changes.
    */
   app.post('/receipt-requests/:id/approve', async (req) => {
     requireCap(req, 'items.manage');

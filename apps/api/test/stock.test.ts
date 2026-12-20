@@ -13,7 +13,7 @@ const expire = (batchId: number) => t.sql('UPDATE batch SET expiry_month = $2::d
 describe('stock figures', () => {
   it('physical and available add up across batches of the same item + MRP', async () => {
     const f = await t.stockedItem(20);
-    await t.receive(t.adminToken, f.manufacturerId, [{ item_id: f.itemId, mrp: 150, expiry: month(3), qty: 5 }]);
+    await t.receiveApproved(f.manufacturerId, [{ item_id: f.itemId, mrp: 150, expiry: month(3), qty: 5 }]);
     const s = await stockRow(f.skuId);
     assert.equal(s.physical_qty, 25);
     assert.equal(s.reserved_qty, 0);
@@ -25,7 +25,7 @@ describe('stock figures', () => {
 
   it('expired batches are not sellable: excluded from physical and shown separately', async () => {
     const f = await t.stockedItem(12);
-    await t.receive(t.adminToken, f.manufacturerId, [{ item_id: f.itemId, mrp: 150, expiry: month(6), qty: 8 }]);
+    await t.receiveApproved(f.manufacturerId, [{ item_id: f.itemId, mrp: 150, expiry: month(6), qty: 8 }]);
     await expire(f.batchId);
     const s = await stockRow(f.skuId);
     assert.equal(s.physical_qty, 8);
@@ -42,10 +42,10 @@ describe('stock figures', () => {
 
   it('flags low stock against the item minimum', async () => {
     const { manufacturerId, itemId } = await t.makeItem({ minStock: 10 });
-    const r = await t.receive(t.adminToken, manufacturerId, [{ item_id: itemId, mrp: 60, expiry: month(6), qty: 9 }]);
+    const r = await t.receiveApproved(manufacturerId, [{ item_id: itemId, mrp: 60, expiry: month(6), qty: 9 }]);
     const skuId = r.body.batches[0].sku_id;
     assert.equal((await stockRow(skuId)).low_stock, true);
-    await t.receive(t.adminToken, manufacturerId, [{ item_id: itemId, mrp: 60, expiry: month(6), qty: 1 }]);
+    await t.receiveApproved(manufacturerId, [{ item_id: itemId, mrp: 60, expiry: month(6), qty: 1 }]);
     assert.equal((await stockRow(skuId)).low_stock, false, 'exactly at the minimum is not low');
   });
 

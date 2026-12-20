@@ -15,7 +15,6 @@ const itemBody = z.object({
   active: z.boolean().default(true),
 });
 
-const money = z.number().positive().multipleOf(0.01);
 
 /** Rule 20a: R1 >= R2 >= R3. Returns a message when the order is wrong. */
 export function rateOrderError(r1: number, r2: number, r3: number): string | null {
@@ -23,13 +22,6 @@ export function rateOrderError(r1: number, r2: number, r3: number): string | nul
   if (r2 < r3) return `R2 (${r2}) must be at least R3 (${r3})`;
   return null;
 }
-
-const parseRates = (body: unknown) => {
-  const b = z.object({ r1: money, r2: money, r3: money }).parse(body);
-  const orderError = rateOrderError(b.r1, b.r2, b.r3);
-  if (orderError) throw new HttpError(400, orderError);
-  return b;
-};
 
 export async function setRates(c: Db, skuId: number, b: { r1: number; r2: number; r3: number }, userId: number) {
   const sku = await one(c, 'SELECT r1, r2, r3 FROM sku WHERE id = $1 FOR UPDATE', [skuId]);
@@ -164,39 +156,5 @@ export async function itemRoutes(app: FastifyInstance) {
     });
   });
 
-  // Rate Update: every SKU (item + MRP) with its rates and current stock. Unrated first (R20).
-  app.get('/rates', async (req) => {
-    requireCap(req, 'rates.view');
-    const q = z.object({
-      pending: queryFlag.optional(),
-      manufacturer_id: z.coerce.number().int().optional(),
-      item_group: z.string().trim().optional(),
-      q: z.string().trim().optional(),
-    }).parse(req.query);
-    return rows(pool, `
-      SELECT s.id, s.mrp, s.r1, s.r2, s.r3, s.rates_set_at, u.full_name AS rates_set_by,
-             i.id AS item_id, i.name AS item, i.unit, i.content, i.item_group, m.name AS manufacturer,
-             st.physical_qty, st.reserved_qty, st.physical_qty - st.reserved_qty AS available_qty
-        FROM sku s JOIN item i ON i.id = s.item_id JOIN manufacturer m ON m.id = i.manufacturer_id
-        JOIN sku_stock st ON st.sku_id = s.id
-        LEFT JOIN app_user u ON u.id = s.rates_set_by
-       WHERE ($1::boolean IS NOT TRUE OR s.r1 IS NULL)
-         AND ($2::int IS NULL OR i.manufacturer_id = $2)
-         AND ($3::text IS NULL OR i.name ILIKE '%' || $3 || '%' OR i.item_group ILIKE '%' || $3 || '%')
-         AND ($4::text IS NULL OR i.item_group = $4)
-       ORDER BY (s.r1 IS NULL) DESC, m.name, i.name, s.mrp
-       LIMIT 3000`,
-      [q.pending ?? null, q.manufacturer_id ?? null, q.q || null, q.item_group || null]);
-  });
-
-  // Setting R1/R2/R3 makes the SKU orderable; affects only orders submitted afterwards (R21).
-  // Super Admin only (R11a); Admins only see them.
-  app.put('/skus/:id/rates', async (req) => {
-    requireCap(req, 'rates.manage');
-    const id = Number((req.params as any).id);
-    const b = parseRates(req.body);
-    await tx((c) => setRates(c, id, b, req.user.id));
-    return { ok: true };
-  });
 
 }

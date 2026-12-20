@@ -100,12 +100,15 @@ describe('an order reserves the moment a line is added (R1, R2, R21)', () => {
     assert.equal((await t.placeOrder(rep.token, storeId, [{ sku_id: f.skuId, qty: 1 }])).status, 409);
   });
 
-  it('keeps the locked price when rates change later', async () => {
+  it('a later truck approved at a higher R1 prices new orders (old stock included); placed orders keep their price', async () => {
     const f = await t.stockedItem(10);
     const { storeId } = await t.makeStore(1);
     const r = await t.placeOrder(rep.token, storeId, [{ sku_id: f.skuId, qty: 1 }]);
-    await t.put(`/skus/${f.skuId}/rates`, t.adminToken, { r1: 2500, r2: 2400, r3: 2300 });
-    assert.equal((await order(r.orderId)).body.lines[0].rate, 2000);
+    await t.receiveApproved(f.manufacturerId, [{ item_id: f.itemId, mrp: 150, expiry: month(12), qty: 10 }], { r1: 2010, r2: 1950, r3: 1900 });
+    assert.equal((await order(r.orderId)).body.lines[0].rate, 2000, 'the placed order keeps X');
+    const next = await t.placeOrder(rep.token, storeId, [{ sku_id: f.skuId, qty: 15 }]);
+    assert.equal(next.status, 200, 'old and new boxes together');
+    assert.equal((await order(next.orderId)).body.lines[0].rate, 2010, 'a new order is at X+10');
   });
 
   it('never promises the same last units twice when several reps order at once — stock never goes below zero', async () => {

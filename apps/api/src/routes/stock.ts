@@ -42,7 +42,8 @@ export async function stockRoutes(app: FastifyInstance) {
       ungrouped: queryFlag.optional(),
     }).parse(req.query);
     return rows(pool, `
-      SELECT s.id AS sku_id, s.mrp, s.r1 IS NOT NULL AS rated, i.id AS item_id, i.name AS item, i.unit,
+      SELECT s.id AS sku_id, s.mrp, s.r1 IS NOT NULL AS rated,
+             CASE WHEN $7 THEN s.r1 END AS r1, CASE WHEN $7 THEN s.r2 END AS r2, CASE WHEN $7 THEN s.r3 END AS r3, i.id AS item_id, i.name AS item, i.unit,
              i.content, i.item_group, i.min_stock, i.active, i.manufacturer_id, m.name AS manufacturer, m.active AS manufacturer_active,
              st.physical_qty, st.reserved_qty, st.physical_qty - st.reserved_qty AS available_qty,
              st.expired_qty, st.inspection_qty, st.pending_qty,
@@ -57,7 +58,7 @@ export async function stockRoutes(app: FastifyInstance) {
          -- A Sales Rep sees only what can be ordered now: free boxes of rated, active items.
          AND (NOT $5 OR (st.physical_qty - st.reserved_qty > 0 AND s.r1 IS NOT NULL AND i.active AND m.active))
        ORDER BY m.name, i.name, s.mrp
-       LIMIT 5000`, [q.manufacturer_id ?? null, q.q || null, q.in_stock ?? null, q.item_group || null, req.user.role === 'SALES_REP', q.ungrouped ?? null]);
+       LIMIT 5000`, [q.manufacturer_id ?? null, q.q || null, q.in_stock ?? null, q.item_group || null, req.user.role === 'SALES_REP', q.ungrouped ?? null, can(req, 'rates.view')]);
   });
 
   app.get('/stock/skus/:id', async (req) => {

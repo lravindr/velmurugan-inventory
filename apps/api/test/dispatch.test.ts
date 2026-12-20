@@ -54,7 +54,7 @@ describe('Delivery Notes are picked up by any Delivery Agent (R3c)', () => {
 
   it('the Delivery Note lists the oldest batches first; another batch of the same item + MRP is a recorded swap (R36a)', async () => {
     const f = await t.stockedItem(5);                    // expires in 12 months
-    const older = (await t.receive(t.adminToken, f.manufacturerId, [{ item_id: f.itemId, mrp: 150, expiry: month(3), qty: 5 }])).body.batches[0];
+    const older = (await t.receiveApproved(f.manufacturerId, [{ item_id: f.itemId, mrp: 150, expiry: month(3), qty: 5 }])).body.batches[0];
     const { storeId } = await t.makeStore();
     const o = await t.placeOrder(rep.token, storeId, [{ sku_id: f.skuId, qty: 4 }]);
     const dn = (await t.post(`/orders/${o.orderId}/delivery-note`, rep.token)).body.id;
