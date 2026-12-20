@@ -16,18 +16,21 @@ export interface Me {
 
 export const AuthContext = createContext<{ me: Me; logout: () => void }>(null!);
 export const useAuth = () => useContext(AuthContext);
-/** True on phone-width screens, where reps use the app (pages switch tables for cards). */
-export function useIsPhone() {
-  const query = '(max-width: 700px)';
-  const [phone, setPhone] = useState(() => window.matchMedia(query).matches);
+/** Follows a CSS media query, e.g. '(max-width: 700px)'. */
+function useMedia(query: string) {
+  const [on, setOn] = useState(() => window.matchMedia(query).matches);
   useEffect(() => {
     const m = window.matchMedia(query);
-    const onChange = () => setPhone(m.matches);
+    const onChange = () => setOn(m.matches);
     m.addEventListener('change', onChange);
     return () => m.removeEventListener('change', onChange);
-  }, []);
-  return phone;
+  }, [query]);
+  return on;
 }
+/** True on phone-width screens, where reps use the app (pages switch tables for cards). */
+export const useIsPhone = () => useMedia('(max-width: 700px)');
+/** True on tablet-width screens and smaller (Receive switches its lines to cards). */
+export const useIsTablet = () => useMedia('(max-width: 1024px)');
 
 export const useCan = () => {
   const { me } = useAuth();
