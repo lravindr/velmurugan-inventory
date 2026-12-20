@@ -48,7 +48,6 @@ function Letterhead({ s, title, right }: { s: any; title: string; right: ReactNo
  * the barcodes actually loaded with any swaps.
  */
 export function DeliveryNote() {
-  const can = useCan();
   const { id } = useParams();
   const { data, loading, error } = useLoad(() => api(`/loads/${id}/delivery-note`), [id]);
   const { data: s } = useLoad(() => api('/settings'), []);
@@ -57,7 +56,7 @@ export function DeliveryNote() {
   const swaps = items.reduce((t: number, x: any) => t + x.loaded.filter((b: any) => b.swapped_from).length, 0);
   return (
     <>
-      <div className="no-print toolbar"><Link className="btn" to={can('dispatch.scan') ? `/loads/${id}` : '/orders'}>Back</Link><button onClick={() => window.print()}>Print</button></div>
+      <div className="no-print toolbar"><Link className="btn" to="/orders">Back</Link><button onClick={() => window.print()}>Print</button></div>
       <div className="print-page">
         <Letterhead s={s} title="DELIVERY NOTE" right={<>
           <div><b>{load.load_no}</b></div><div>{fmtDate(load.load_date)} · {load.district}</div>

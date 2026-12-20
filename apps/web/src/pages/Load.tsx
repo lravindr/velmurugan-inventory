@@ -40,8 +40,6 @@ export function Load() {
   return (
     <>
       <Section title={`${load.load_no}${store ? ` · ${store.store}` : ''}`} actions={<>
-        <Link className="btn secondary" to="/dispatch">All Delivery Notes</Link>
-        <Link className="btn" to={`/loads/${id}/sheet`}>Print Delivery Note</Link>
         {open && agent && <button disabled={!done || action.busy} title={done ? '' : 'Scan everything, or reduce items to what was scanned'} onClick={confirm}>Confirm loaded</button>}
       </>}>
         <div className="row" style={{ gap: 20 }}>
