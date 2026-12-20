@@ -164,6 +164,7 @@ export function InvoicePrint() {
 
 /** Return invoice (R24): numbered in the FY of the return, at the invoice's rates; the store is paid this in cash. */
 export function CreditNotePrint() {
+  const can = useCan();
   const { id } = useParams();
   const { data: cn, loading, error } = useLoad(() => api(`/credit-notes/${id}`), [id]);
   const { data: s } = useLoad(() => api('/settings'), []);
@@ -171,7 +172,9 @@ export function CreditNotePrint() {
   const lines = cn.lines.filter((l: any) => l.received_qty > 0);
   return (
     <>
-      <div className="no-print toolbar"><Link className="btn" to="/returns">All returns</Link><button onClick={() => window.print()}>Print</button></div>
+      <div className="no-print toolbar"><Link className="btn" to="/returns">{can('returns.view') ? 'All return invoices' : 'Back to returns'}</Link>
+        <button onClick={() => window.print()}>Print</button>
+        {!can('returns.view') && <span className="muted">Print this and hand it to the Admin, who pays the store.</span>}</div>
       <div className="print-page">
         <Letterhead s={s} title="RETURN INVOICE" right={<>
           <div><b>{cn.cn_no ?? '—'}</b></div>{cn.cn_date && <div>Date {fmtDate(cn.cn_date)}</div>}

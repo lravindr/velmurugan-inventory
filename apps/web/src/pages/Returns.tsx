@@ -9,29 +9,47 @@ import { Empty, ErrorBox, Loading, Modal, NumberInput, Section, useAction, useCa
  */
 export function Returns() {
   const can = useCan();
+  const [finding, setFinding] = useState(false);
+  return (
+    <>
+      {can('returns.receive') && (
+        <Section title="Take a return">
+          <div className="toolbar">
+            <button onClick={() => setFinding(true)}>+ New return</button>
+            <span className="muted">Find the store's invoice and scan each returned unit. Confirming writes them off and gives you the
+              Return invoice: print it and hand it to the Admin, who pays the store.</span>
+          </div>
+        </Section>
+      )}
+      {can('returns.view') && <ReturnInvoices />}
+      {finding && <FindInvoice onClose={() => setFinding(false)} />}
+    </>
+  );
+}
+
+/** The Return invoices (Admin, Super Admin): every return, to see, print and pay. A Receiving Agent has no list. */
+function ReturnInvoices() {
+  const can = useCan();
   const [q, setQ] = useState('');
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const { data, loading, error } = useLoad(() => api<any[]>(`/credit-notes${qs({ status: 'RECEIVED', q, from, to })}`), [q, from, to]);
-  const [finding, setFinding] = useState(false);
   const paid = (data ?? []).reduce((s: number, c: any) => s + Number(c.total), 0);
-
   return (
-    <Section title="Returns">
+    <Section title="Return invoices">
       <div className="toolbar">
-        <button onClick={() => setFinding(true)}>+ New return</button>
         <input placeholder="Return invoice, invoice or store" value={q} onChange={(e) => setQ(e.target.value)} />
         <label className="row">From <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></label>
         <label className="row">To <input type="date" value={to} onChange={(e) => setTo(e.target.value)} /></label>
         <span className="grow" />
-        {data && <span>{num(data.length)} returns · paid <b>₹{money(paid)}</b></span>}
+        {data && <span>{num(data.length)} returns · <b>₹{money(paid)}</b></span>}
       </div>
       <Loading loading={loading && !data} error={error} />
       {data && (data.length === 0 ? <Empty>No returns</Empty> : (
         <div className="table-wrap">
           <table className="grid">
             <thead><tr><th>Return invoice</th><th>Date</th><th>Invoice</th><th>Store</th><th>Area</th>
-              <th className="n">Qty</th><th className="n">Amount ₹</th><th>By</th><th /></tr></thead>
+              <th className="n">Qty</th><th className="n">Amount ₹</th><th>Taken by</th><th /></tr></thead>
             <tbody>
               {data.map((c: any) => (
                 <tr key={c.id}>
@@ -39,14 +57,13 @@ export function Returns() {
                   <td>{can('invoices.view') ? <Link to={`/invoices/${c.invoice_id}`}>{c.invoice_no}</Link> : c.invoice_no}</td><td>{c.store_name}</td><td>{c.store_area}</td>
                   <td className="n">{num(c.received_boxes)}</td><td className="n">{money(c.total)}</td>
                   <td>{fmtDateTime(c.received_at ?? c.recorded_at)} · {c.received_by ?? c.recorded_by}</td>
-                  <td><Link className="btn small" to={`/credit-notes/${c.id}`}>Return invoice</Link></td>
+                  <td><Link className="btn small" to={`/credit-notes/${c.id}`}>Open</Link></td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
       ))}
-      {finding && <FindInvoice onClose={() => setFinding(false)} />}
     </Section>
   );
 }

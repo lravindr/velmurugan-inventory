@@ -7,7 +7,7 @@ export type Cap =
   | 'stores.view' | 'stores.manage' | 'stores.add'
   | 'stock.view' | 'stock.receive' | 'stock.adjust'
   | 'orders.create' | 'orders.all' | 'orders.manage' | 'dispatch.plan' | 'dispatch.scan' | 'invoices.view'
-  | 'returns.record' | 'returns.receive' | 'reports.view' | 'reports.stock' | 'reports.commission' | 'dashboard.view';
+  | 'returns.record' | 'returns.receive' | 'returns.view' | 'reports.view' | 'reports.stock' | 'reports.commission' | 'dashboard.view';
 
 export interface Me {
   user: { id: number; full_name: string; username: string; role: string };

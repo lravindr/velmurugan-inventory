@@ -47,7 +47,7 @@ describe('a return, in one step (R16): returned goods are bad and written off; a
     assert.equal(r.body.total, 2 * 1950);
     assert.deepEqual(await stock(f.skuId), before, 'bad goods never come back into stock');
     assert.equal(await units(f.batchId, 'WRITTEN_OFF'), 2);
-    const doc = (await t.get(`/credit-notes/${r.body.id}`, wh.token)).body;
+    const doc = (await t.get(`/credit-notes/${r.body.id}`, t.adminToken)).body;
     assert.deepEqual([doc.status, doc.cn_no, doc.lines[0].received_qty, Number(doc.total)], ['RECEIVED', r.body.return_no, 2, 3900]);
     assert.equal((await t.get(`/invoices/${v.id}`, t.adminToken)).body.lines[0].returned_qty, 2);
     assert.equal((await t.get('/integrity', t.adminToken)).body.length, 0);
@@ -85,19 +85,24 @@ describe('a return, in one step (R16): returned goods are bad and written off; a
     assert.equal(await units(one.f.batchId, 'WRITTEN_OFF'), 0, 'a refused return changes nothing');
   });
 
-  it('only the Receiving Agent (and the Super Admin) handle returns; an agent sees only their own', async () => {
+  it('the Receiving Agent takes returns and gets that Return invoice to print; only the Admin and Super Admin see the list (to pay)', async () => {
     const { f, v } = await invoiced(2);
     for (const kind of ['ADMIN', 'DELIVERY', 'REP'] as const) {
       const u = await t.makeUser(kind);
       assert.equal((await ret(v.id, [f.barcode], [], u.token)).status, 403, kind);
-      assert.equal((await t.get('/credit-notes', u.token)).status, 403, kind);
     }
     const id = (await ret(v.id, [f.barcode])).body.id;
+    assert.equal((await t.get('/credit-notes', wh.token)).status, 403, 'no list for the agent');
+    assert.equal((await t.get(`/credit-notes/${id}`, wh.token)).status, 200, 'but the one just taken, to print');
+    await t.sql("UPDATE credit_note SET cn_date = cn_date - 1 WHERE id = $1", [id]);
+    assert.equal((await t.get(`/credit-notes/${id}`, wh.token)).status, 404, 'only on the day');
     const otherAgent = await t.makeUser('RECEIVING');
-    assert.ok(!(await t.get('/credit-notes', otherAgent.token)).body.some((c: any) => c.id === id));
     assert.equal((await t.get(`/credit-notes/${id}`, otherAgent.token)).status, 404);
-    assert.ok((await t.get('/credit-notes', wh.token)).body.some((c: any) => c.id === id));
+    const admin = await t.makeUser('ADMIN');
+    assert.ok((await t.get('/credit-notes', admin.token)).body.some((c: any) => c.id === id));
+    assert.equal((await t.get(`/credit-notes/${id}`, admin.token)).status, 200);
     assert.ok((await t.get('/credit-notes', t.adminToken)).body.some((c: any) => c.id === id));
+    for (const kind of ['DELIVERY', 'REP'] as const) assert.equal((await t.get('/credit-notes', (await t.makeUser(kind)).token)).status, 403, kind);
   });
 });
 

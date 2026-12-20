@@ -142,7 +142,8 @@
 | Edit / discard draft orders (submitted orders are fixed) | ✓ | ✓ own | ✓ own | | |
 | Plan trucks, Delivery Note, scan, close & invoice | ✓ | | | | ✓ |
 | View invoices (Invoices screen) | ✓ | ✓ | | | ✓ |
-| Returns (scan, return invoice) | ✓ | | | ✓ | |
+| Take returns (scan; print that Return invoice the same day) | ✓ | | | ✓ | |
+| Return invoices list (see, print, pay) | ✓ | ✓ | | | |
 | Reports | all | all but commission | | | |
 | Commission report | ✓ | | | | |
 
@@ -161,8 +162,10 @@ All cells confirmed by the product owner (Dec 2026).
     barcode, one scan = one unit; a unit must be of a batch that went out on that invoice, up
     to what was invoiced less earlier returns), count any unit whose label is missing by item,
     and confirm. Every returned unit is **written off** — nothing goes back to stock — and a
-    numbered **Return invoice** (R24) is created at once at the invoice rates. The store is
-    paid that amount in cash, outside the system. A return lowers the sales rep's figures in
+    numbered **Return invoice** (R24) is created at once at the invoice rates. The agent prints
+    it and hands it to the **Admin, who pays** the store in cash (outside the system). Only the
+    Admin and Super Admin see the list of Return invoices; the agent can open just the one they
+    took, on the day they took it — whoever takes the goods doesn't control the payout. A return lowers the sales rep's figures in
     the commission report in the month of the return (R38a).
 17. **Invoice grouping is flexible.** When closing a load, a store's loaded orders can be
     combined into one invoice or invoiced separately — staff choose (default: combined).

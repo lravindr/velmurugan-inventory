@@ -30,7 +30,7 @@ const BASE = ['dashboard.view', 'items.view', 'stock.view', 'stores.view'];
 describe('persona capabilities reported to the apps (one persona per user)', () => {
   it('Admin: everyone\'s orders, stores, price proposals, grouping, invoices, reports', async () => {
     assert.deepEqual(await caps(admin.token), [...BASE, 'invoices.view', 'items.group', 'orders.all', 'orders.create', 'orders.manage',
-      'rates.propose', 'rates.view', 'reports.stock', 'reports.view', 'stores.manage'].sort());
+      'rates.propose', 'rates.view', 'reports.stock', 'reports.view', 'returns.view', 'stores.manage'].sort());
   });
   it('Receiving Agent: receives stock, handles returns end to end', async () => {
     assert.deepEqual(await caps(receiving.token), ['items.view', 'returns.receive', 'returns.record', 'stock.receive'].sort());
@@ -110,14 +110,15 @@ describe('Admin', () => {
     assert.ok(!('stock_value' in (await t.get('/alerts', admin.token)).body));
   });
 
-  it("doesn't receive stock, plan trucks or handle returns", async () => {
+  it("doesn't receive stock, plan trucks or take returns; sees the Return invoices to pay them", async () => {
     const r = await t.post('/receipts', admin.token, {
       receipt_date: today(), supplier_invoice_no: 'SUP-1', supplier_invoice_date: today(), manufacturer_id: fixture.manufacturerId, vehicle_no: 'X',
       lines: [{ item_id: fixture.itemId, mrp: 150, expiry: month(6), qty: 1 }],
     });
     assert.equal(r.status, 403);
     assert.equal((await t.get('/dispatch/overview', admin.token)).status, 403);
-    assert.equal((await t.get('/credit-notes', admin.token)).status, 403);
+    assert.equal((await t.post('/returns', admin.token, { invoice_id: 1, scans: ['1'] })).status, 403, 'the Admin pays returns but does not take them');
+    assert.equal((await t.get('/credit-notes', admin.token)).status, 200, 'the Admin sees the Return invoices');
   });
 });
 

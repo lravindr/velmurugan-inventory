@@ -2,7 +2,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type pg from 'pg';
 import { z } from 'zod';
 import { HttpError, audit, financialYear, nextNumber, notFound, one, pool, rows, todayIst, tx } from '../db.js';
-import { requireCap } from '../auth.js';
+import { can, requireCap } from '../auth.js';
 import { refuseOldLabel } from './dispatch.js';
 
 /**
@@ -18,8 +18,11 @@ export async function returnedByLine(db: pg.Pool | pg.PoolClient, invoiceId: num
   return rows(db, `SELECT il.id, il.qty, ${RETURNED_SQL} AS returned_qty FROM invoice_line il WHERE il.invoice_id = $1`, [invoiceId]);
 }
 
-/** A Receiving Agent sees and handles only the returns they recorded; the Super Admin sees all. */
-export const ownReturns = (req: FastifyRequest) => (req.user.role === 'RECEIVING_AGENT' ? req.user.id : null);
+/**
+ * Who sees Return invoices: the Admin and Super Admin see and print them all (returns.view) — they pay them. A Receiving
+ * Agent has no list: only the Return invoice they just took, on the day they took it, to print and hand to the Admin.
+ */
+const ownToday = (req: FastifyRequest) => (can(req, 'returns.view') ? null : req.user.id);
 
 export async function returnRoutes(app: FastifyInstance) {
   /**
@@ -99,7 +102,7 @@ export async function returnRoutes(app: FastifyInstance) {
   });
 
   app.get('/credit-notes', async (req) => {
-    requireCap(req, 'returns.receive');
+    requireCap(req, 'returns.view');
     const q = z.object({
       status: z.preprocess((v) => (v === '' ? undefined : v), z.enum(['RECORDED', 'RECEIVED', 'CANCELLED']).optional()),
       q: z.string().trim().optional(),
@@ -115,22 +118,22 @@ export async function returnRoutes(app: FastifyInstance) {
         FROM credit_note cn JOIN store sx ON sx.id = cn.store_id AND sx.active JOIN invoice v ON v.id = cn.invoice_id
         JOIN app_user ru ON ru.id = cn.recorded_by LEFT JOIN app_user rc ON rc.id = cn.received_by
        WHERE ($1::text IS NULL OR cn.status = $1)
-         AND ($5::int IS NULL OR cn.recorded_by = $5)
          AND ($2::text IS NULL OR cn.cn_no ILIKE '%' || $2 || '%' OR v.invoice_no ILIKE '%' || $2 || '%' OR v.store_name ILIKE '%' || $2 || '%')
          AND ($3::date IS NULL OR cn.cn_date >= $3) AND ($4::date IS NULL OR cn.cn_date <= $4)
        ORDER BY (cn.status = 'RECORDED') DESC, cn.id DESC LIMIT 1000`,
-      [q.status ?? null, q.q || null, q.from || null, q.to || null, ownReturns(req)]);
+      [q.status ?? null, q.q || null, q.from || null, q.to || null]);
   });
 
   app.get('/credit-notes/:id', async (req) => {
-    requireCap(req, 'returns.receive');
+    requireCap(req, 'returns.view', 'returns.receive');
     const id = Number((req.params as any).id);
     const cn = await one(pool, `
       SELECT cn.*, v.invoice_no, v.invoice_date, v.store_name, v.store_address, v.store_area, v.store_mobile, v.store_gstin,
              v.district, ru.full_name AS recorded_by_name, rc.full_name AS received_by_name
         FROM credit_note cn JOIN store sx ON sx.id = cn.store_id AND sx.active JOIN invoice v ON v.id = cn.invoice_id
         JOIN app_user ru ON ru.id = cn.recorded_by LEFT JOIN app_user rc ON rc.id = cn.received_by
-       WHERE cn.id = $1 AND ($2::int IS NULL OR cn.recorded_by = $2)`, [id, ownReturns(req)]);
+       WHERE cn.id = $1 AND ($2::int IS NULL OR (cn.recorded_by = $2 AND cn.cn_date = (now() AT TIME ZONE 'Asia/Kolkata')::date))`,
+      [id, ownToday(req)]);
     if (!cn) throw notFound('Return');
     const lines = await rows(pool, `
       SELECT rl.id, rl.sku_id, rl.qty, rl.received_qty, rl.rate, il.manufacturer, il.item_name, il.packaging, il.pack, il.mrp,
