@@ -45,7 +45,7 @@ function Letterhead({ s, title, right }: { s: any; title: string; right: ReactNo
 
 /**
  * Delivery Note (R36a): one order, handed by the rep to the Delivery Agent. Per item + MRP, the barcodes to scan (oldest first) — or, once loaded,
- * the barcodes actually loaded with any swaps — then the boxes for each store.
+ * the barcodes actually loaded with any swaps.
  */
 export function DeliveryNote() {
   const can = useCan();
@@ -54,8 +54,6 @@ export function DeliveryNote() {
   const { data: s } = useLoad(() => api('/settings'), []);
   if (!data || !s) return <Loading loading={loading} error={error} />;
   const { load, items, lines } = data;
-  const stores = new Map<number, any[]>();
-  for (const l of lines) stores.set(l.store_id, [...(stores.get(l.store_id) ?? []), l]);
   const swaps = items.reduce((t: number, x: any) => t + x.loaded.filter((b: any) => b.swapped_from).length, 0);
   return (
     <>
@@ -87,18 +85,6 @@ export function DeliveryNote() {
           </tbody>
           <tfoot><tr><td colSpan={4} className="n"><b>Total qty</b></td><td className="n"><b>{num(items.reduce((t: number, x: any) => t + x.planned, 0))}</b></td>
             <td>{swaps > 0 && `${num(swaps)} swap(s) for a unit of the same item + MRP`}</td></tr></tfoot>
-        </table>
-        <h3 style={{ margin: '14px 0 4px' }}>Items</h3>
-        <table className="print-table">
-          <thead><tr><th>#</th><th>Item</th><th>Packaging</th><th>Unit</th><th className="n">MRP</th><th className="n">Qty</th><th className="n">Loaded</th></tr></thead>
-          <tbody>
-            {[...stores.values()].map((ls, i) => [
-              ...ls.map((l, n) => (
-                <tr key={l.id}><td>{n + 1}</td><td>{l.manufacturer} · {l.item}</td><td>{packaging(l)}</td><td>{pack(l)}</td><td className="n">{num(l.mrp)}</td>
-                  <td className="n"><b>{num(l.planned_qty)}</b></td><td className="n">{load.status === 'OPEN' && l.scanned_qty === 0 ? '☐' : num(l.scanned_qty)}</td></tr>
-              )),
-            ])}
-          </tbody>
         </table>
         <div className="sign"><span>Loaded by</span><span>Checked by</span></div>
       </div>
