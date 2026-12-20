@@ -10,7 +10,7 @@ const linesBody = z.object({
 
 /** Order header columns shared by the list and detail views. */
 const ORDER_COLUMNS = `
-  o.id, o.order_no, o.status, o.created_at, o.submitted_at, o.closed_at, o.store_id, o.rep_id,
+  a.id AS area_id, o.id, o.order_no, o.status, o.created_at, o.submitted_at, o.closed_at, o.store_id, o.rep_id,
   s.name AS store, s.rate_tier, s.distance, a.name AS area, d.id AS district_id, d.name AS district,
   u.full_name AS rep,
   coalesce(t.lines, 0)::int AS lines, coalesce(t.boxes, 0)::int AS boxes, coalesce(t.open_boxes, 0)::int AS open_boxes,
@@ -88,6 +88,32 @@ export async function orderRoutes(app: FastifyInstance) {
        ORDER BY coalesce(x.submitted_at, x.created_at) DESC
        LIMIT 1000`,
       [repId, q.status ?? null, q.store_id ?? null, q.district_id ?? null, q.q || null, q.stale ?? null]);
+  });
+
+  // Pending by area (Admin, Super Admin): every order not invoiced yet, oldest first, grouped by its store's area and
+  // counted by how far it has got: no Delivery Note, waiting for pickup, being loaded, loaded and to be invoiced.
+  app.get('/orders/by-area', async (req) => {
+    requireCap(req, 'orders.all');
+    const q = z.object({ district_id: z.coerce.number().int().optional() }).parse(req.query);
+    const orders = await rows(pool, `SELECT ${ORDER_COLUMNS} ${ORDER_JOINS}
+       WHERE o.status = 'SUBMITTED' AND ($1::int IS NULL OR s.district_id = $1)
+       ORDER BY d.name, a.name, a.id, o.submitted_at, o.id`, [q.district_id ?? null]);
+    const areas = new Map<number, any[]>();
+    for (const o of orders) areas.set(o.area_id, [...(areas.get(o.area_id) ?? []), o]);
+    return [...areas.values()].map((list) => {
+      const n = (f: (o: any) => boolean) => list.filter(f).length;
+      return {
+        area_id: list[0].area_id, area: list[0].area, district: list[0].district, oldest: list[0].submitted_at,
+        stores: new Set(list.map((o) => o.store_id)).size,
+        no_note: n((o) => !o.delivery_note_id),
+        waiting: n((o) => o.delivery_note_status === 'OPEN' && !o.delivery_agent),
+        loading: n((o) => o.delivery_note_status === 'OPEN' && !!o.delivery_agent),
+        to_invoice: n((o) => o.delivery_note_status === 'LOADED'),
+        units: list.reduce((t, o) => t + o.boxes, 0),
+        value: Math.round(list.reduce((t, o) => t + Number(o.value) * 100, 0)) / 100,
+        orders: list,
+      };
+    });
   });
 
   app.get('/orders/:id', async (req) => {

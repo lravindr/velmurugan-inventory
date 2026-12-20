@@ -122,6 +122,10 @@
     ownership). Concurrent work is safe: an order line can be on
     only one open load at a time, stock changes are transactional, and every action
     records the user who did it.
+12b. **Pending by area** (product owner, Dec 2026). Admins and Super Admins see every order not
+    invoiced yet grouped by area: stores, orders, units, value, the oldest order, and how many
+    have no Delivery Note, wait for pickup, are being loaded, or are loaded and to be invoiced.
+    It is a view only; it doesn't decide what goes out on a day.
 13. **Orders change only while open** (product owner, Dec 2026): the rep changes quantities
     or cancels until the Delivery Note is generated; after that only the Delivery Agent
     can reduce or remove items. A change simply changes the quantity — no history of
@@ -141,6 +145,7 @@
 | Dashboard | ✓ | ✓ | | | |
 | View available stock (Inventory screen) | ✓ | ✓ | ✓ | | |
 | Stores screen (view) | ✓ | ✓ | ✓ | | |
+| Pending by area (orders not invoiced yet) | ✓ | ✓ | | | |
 | Create & submit orders | ✓ | ✓ | ✓ own | | |
 | Edit / discard draft orders (submitted orders are fixed) | ✓ | ✓ own | ✓ own | | |
 | Generate Delivery Note and invoice (own orders) | ✓ | | ✓ | | |

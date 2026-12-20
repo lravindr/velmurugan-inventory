@@ -175,6 +175,47 @@ describe('who sees and changes what (R12, R13)', () => {
   });
 });
 
+describe('pending by area (R12b)', () => {
+  it('groups every order not invoiced yet by area and stage, for the Admin and Super Admin only', async () => {
+    const f = await t.stockedItem(50);
+    const agent = await t.makeUser('DELIVERY');
+    const { storeId, districtId } = await t.makeStore(1, 'PENDING DISTRICT');
+    const second = await t.makeStore(1, 'PENDING DISTRICT');
+    const place = async (store: number, qty: number, who = rep) => (await t.placeOrder(who.token, store, [{ sku_id: f.skuId, qty }])).orderId;
+    const note = async (id: number) => (await t.post(`/orders/${id}/delivery-note`, rep.token)).body.id;
+    const scan = async (dn: number) => assert.equal((await t.post(`/loads/${dn}/scan`, agent.token, { barcode: f.barcode })).status, 200);
+    const noNote = await place(storeId, 2, rep2);
+    const waiting = await place(storeId, 3);
+    await note(waiting);
+    const loading = await place(second.storeId, 4);
+    await scan(await note(loading));
+    const loaded = await place(storeId, 1);
+    const dn = await note(loaded);
+    await scan(dn);
+    assert.equal((await t.post(`/loads/${dn}/confirm`, agent.token)).status, 200);
+    const invoiced = await place(storeId, 1);
+    await t.deliver(rep.token, agent.token, invoiced, { [f.barcode]: 1 });
+    const cancelled = await place(storeId, 1);
+    assert.equal((await t.post(`/orders/${cancelled}/cancel`, rep.token)).status, 200);
+    // Another area of the same district is its own row.
+    const area2 = (await t.post('/areas', t.adminToken, { district_id: districtId, name: 'PENDING AREA 2' })).body.id;
+    const store3 = (await t.post('/stores', t.adminToken, { name: t.unique('Store '), area_id: area2, rate_tier: 1, distance: 'NEAR' })).body.id;
+    const elsewhere = await place(store3, 5);
+
+    for (const token of [salesAdmin.token, t.adminToken]) {
+      const r = await t.get(`/orders/by-area?district_id=${districtId}`, token);
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+      assert.equal(r.body.length, 2);
+      const a = r.body.find((x: any) => x.area === 'PENDING DISTRICT TOWN');
+      assert.deepEqual([a.stores, a.no_note, a.waiting, a.loading, a.to_invoice, a.units, a.value], [2, 1, 1, 1, 1, 10, 20000]);
+      assert.deepEqual(a.orders.map((o: any) => o.id), [noNote, waiting, loading, loaded], 'oldest first; not the invoiced or cancelled ones');
+      assert.deepEqual(r.body.find((x: any) => x.area === 'PENDING AREA 2').orders.map((o: any) => o.id), [elsewhere]);
+    }
+    assert.ok((await t.get('/orders/by-area', salesAdmin.token)).body.length >= 2, 'all districts');
+    for (const u of [rep, agent, await t.makeUser('RECEIVING')]) assert.equal((await t.get('/orders/by-area', u.token)).status, 403);
+  });
+});
+
 describe('automatic reduction when stock drops (R14, R31)', () => {
   it('cuts the newest orders first and notifies the rep and the admins', async () => {
     const f = await t.stockedItem(10);

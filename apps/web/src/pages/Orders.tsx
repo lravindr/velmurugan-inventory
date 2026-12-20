@@ -14,7 +14,7 @@ export function orderStage(o: any): { text: string; tag: string } {
 }
 /** What is on an order line now. */
 const qtyNow = (l: any) => l.qty_ordered - l.qty_cancelled;
-const Stage = ({ o }: { o: any }) => { const st = orderStage(o); return <span className={`tag ${st.tag}`}>{st.text}</span>; };
+export const Stage = ({ o }: { o: any }) => { const st = orderStage(o); return <span className={`tag ${st.tag}`}>{st.text}</span>; };
 
 export function Orders() {
   const can = useCan();
@@ -87,7 +87,7 @@ export function Orders() {
   );
 }
 
-function OrderDetail({ id, onClose, onChanged, onEdit }: { id: number; onClose: () => void; onChanged: () => void; onEdit: (o: any) => void }) {
+export function OrderDetail({ id, onClose, onChanged, onEdit }: { id: number; onClose: () => void; onChanged: () => void; onEdit: (o: any) => void }) {
   const can = useCan();
   const phone = useIsPhone();
   const nav = useNavigate();
@@ -180,7 +180,7 @@ export function ShortLines({ error }: { error: unknown }) {
  * quantity change is sent at once and reserved (or released) straight away, so everyone sees the new availability.
  * A change that isn't available is refused and the quantity goes back to what is reserved.
  */
-function OrderEditor({ order, onClose, onSaved }: { order: any; onClose: () => void; onSaved: () => void }) {
+export function OrderEditor({ order, onClose, onSaved }: { order: any; onClose: () => void; onSaved: () => void }) {
   const phone = useIsPhone();
   const isNew = !order.id;
   const [orderId, setOrderIdState] = useState<number | null>(order.id ?? null);

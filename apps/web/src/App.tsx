@@ -12,6 +12,7 @@ import { Stores } from './pages/Stores';
 import { Users } from './pages/Users';
 import { Settings } from './pages/Settings';
 import { Orders } from './pages/Orders';
+import { PendingByArea } from './pages/PendingByArea';
 import { Dispatch } from './pages/Dispatch';
 import { Load } from './pages/Load';
 import { Invoices } from './pages/Invoices';
@@ -23,6 +24,7 @@ type NavItem = { to: string; label: string; cap?: Cap; or?: Cap; group?: string 
 const NAV: NavItem[] = [
   { to: '/', label: 'Dashboard', cap: 'dashboard.view' },
   { to: '/orders', label: 'Orders', cap: 'orders.create', group: 'Sales' },
+  { to: '/pending', label: 'Pending by area', cap: 'orders.all', group: 'Sales' },
   { to: '/invoices', label: 'Invoices', cap: 'invoices.view', group: 'Sales' },
   { to: '/stores', label: 'Stores', cap: 'stores.view', group: 'Sales' },
   { to: '/inventory', label: 'Inventory', cap: 'stock.view', group: 'Warehouse' },
@@ -119,6 +121,7 @@ export function App() {
           {/* Without a Dashboard (Sales Rep, Receiving Agent) the first tab is the start page. */}
           <Route path="/" element={can('dashboard.view') ? <Dashboard /> : <Navigate to={NAV.find((n) => n.to !== '/' && can(n.cap))?.to ?? '/reports'} replace />} />
           {can('orders.create') && <Route path="/orders" element={<Orders />} />}
+          {can('orders.all') && <Route path="/pending" element={<PendingByArea />} />}
           {can('dispatch.scan') && <Route path="/dispatch" element={<Dispatch />} />}
           {can('dispatch.scan') && <Route path="/loads/:id" element={<Load />} />}
           {/* Printed by the rep who generates it; the Delivery Agent works from the Dispatch screen. */}
