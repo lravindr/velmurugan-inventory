@@ -89,7 +89,7 @@ export async function startTestApp() {
 
   /** Receives stock for one item; returns the receipt result (batches with barcodes). */
   async function receive(token: string, manufacturerId: number, lines: { item_id: number; mrp: number; expiry: string; qty: number }[]) {
-    return post('/receipts', token, { receipt_date: today(), manufacturer_id: manufacturerId, vehicle_no: 'tn29ab1234', lines });
+    return post('/receipts', token, { receipt_date: today(), supplier_invoice_no: 'SUP-1', supplier_invoice_date: today(), manufacturer_id: manufacturerId, vehicle_no: 'tn29ab1234', lines });
   }
 
   /** Item with one received batch of `qty` boxes at MRP 150, rated, expiring in a year. */

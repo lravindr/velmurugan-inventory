@@ -31,8 +31,11 @@ const receiptBody = z.object({
   manufacturer_id: z.number().int().optional(),
   new_manufacturer: z.object({ name: z.string().trim().min(1, 'Enter the new manufacturer name').transform(upper) }).optional(),
   vehicle_no: z.string().trim().min(1, 'vehicle number is required').transform((s) => s.toUpperCase()),
-  supplier_invoice_no: z.string().trim().nullable().optional(),
-  supplier_invoice_date: isoDate.nullable().optional(),
+  // The supplier's invoice number and date are required on every receipt (product owner, Dec 2026).
+  supplier_invoice_no: z.string({ required_error: 'enter the supplier invoice number', invalid_type_error: 'enter the supplier invoice number' })
+    .trim().min(1, 'enter the supplier invoice number'),
+  supplier_invoice_date: z.string({ required_error: 'enter the supplier invoice date', invalid_type_error: 'enter the supplier invoice date' })
+    .regex(/^\d{4}-\d{2}-\d{2}$/, 'enter the supplier invoice date'),
   lines: z.array(lineBody).min(1),
 })
   .refine((b) => (b.manufacturer_id === undefined) !== (b.new_manufacturer === undefined), 'Choose a manufacturer, or add a new one')
@@ -264,8 +267,11 @@ export async function receiptRoutes(app: FastifyInstance) {
     manufacturer_id: z.number().int().optional(),
     new_manufacturer: z.object({ name: z.string().trim().min(1, 'Enter the new manufacturer name').transform(upper) }).optional(),
     vehicle_no: z.string().trim().min(1, 'vehicle number is required').transform((v) => v.toUpperCase()),
-    supplier_invoice_no: z.string().trim().nullable().optional(),
-    supplier_invoice_date: isoDate.nullable().optional(),
+    // The supplier's invoice number and date are required on every receipt (product owner, Dec 2026).
+    supplier_invoice_no: z.string({ required_error: 'enter the supplier invoice number', invalid_type_error: 'enter the supplier invoice number' })
+      .trim().min(1, 'enter the supplier invoice number'),
+    supplier_invoice_date: z.string({ required_error: 'enter the supplier invoice date', invalid_type_error: 'enter the supplier invoice date' })
+    .regex(/^\d{4}-\d{2}-\d{2}$/, 'enter the supplier invoice date'),
   }).refine((b) => (b.manufacturer_id === undefined) !== (b.new_manufacturer === undefined), 'Choose a manufacturer, or add a new one');
   const partBody = z.object({ lines: z.array(lineBody).min(1, 'Add at least one line') });
 

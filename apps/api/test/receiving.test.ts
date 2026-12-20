@@ -75,7 +75,7 @@ describe('receiving stock', () => {
   it('refuses future dates, bad expiry formats, zero quantities and missing vehicle numbers', async () => {
     const line = { item_id: item, mrp: 150, expiry: month(6), qty: 1 };
     const tomorrow = new Date(Date.now() + 5.5 * 3600_000 + 86400_000).toISOString().slice(0, 10);
-    const post = (body: object) => t.post('/receipts', t.adminToken, { receipt_date: today(), manufacturer_id: mfr, vehicle_no: 'TN01', lines: [line], ...body });
+    const post = (body: object) => t.post('/receipts', t.adminToken, { receipt_date: today(), supplier_invoice_no: 'SUP-1', supplier_invoice_date: today(), manufacturer_id: mfr, vehicle_no: 'TN01', lines: [line], ...body });
     assert.equal((await post({ receipt_date: tomorrow })).status, 400);
     assert.equal((await post({ lines: [{ ...line, expiry: '06/2027' }] })).status, 400);
     assert.equal((await post({ lines: [{ ...line, expiry: '2027-13' }] })).status, 400);
@@ -83,6 +83,12 @@ describe('receiving stock', () => {
     assert.equal((await post({ lines: [{ ...line, qty: 1.5 }] })).status, 400);
     assert.equal((await post({ lines: [] })).status, 400);
     assert.equal((await post({ vehicle_no: '' })).status, 400);
+    // The supplier invoice number and date are mandatory.
+    for (const missing of [{ supplier_invoice_no: '' }, { supplier_invoice_no: undefined }, { supplier_invoice_date: undefined }, { supplier_invoice_date: null }]) {
+      const r = await post(missing);
+      assert.equal(r.status, 400, JSON.stringify(missing));
+      assert.match(r.body.error, /supplier invoice/);
+    }
   });
 
   it('refuses an item from a different manufacturer', async () => {

@@ -21,7 +21,7 @@ after(async () => { await t.close(); });
 
 const newItem = (name: string) => ({ name, unit: 'BOX', content: '12 jar', item_group: 'Double Egg' });
 const receipt = (manufacturerId: number, lines: any[]) =>
-  ({ receipt_date: today(), manufacturer_id: manufacturerId, vehicle_no: 'tn29ab1234', lines });
+  ({ receipt_date: today(), supplier_invoice_no: 'SUP-1', supplier_invoice_date: today(), manufacturer_id: manufacturerId, vehicle_no: 'tn29ab1234', lines });
 const count = async (q: string, p: any[]) => Number((await t.sql(q, p))[0].n);
 
 const stockOf = async (skuId: number) => (await t.get('/stock', t.adminToken)).body.find((s: any) => s.sku_id === skuId);
@@ -134,7 +134,7 @@ describe('goods are labelled at unloading; the Super Admin approves the prices (
 });
 
 describe('a truck received in parts (R11e)', () => {
-  const truck = async (tok: string, h: any) => (await t.post('/trucks', tok, { receipt_date: today(), vehicle_no: t.unique('TN29TR'), ...h })).body.id as number;
+  const truck = async (tok: string, h: any) => (await t.post('/trucks', tok, { receipt_date: today(), supplier_invoice_no: 'SUP-1', supplier_invoice_date: today(), vehicle_no: t.unique('TN29TR'), ...h })).body.id as number;
   const line = (l: any) => ({ expiry: month(6), ...l });
 
   it('every part is labelled at once on the truck\'s one receipt; the same item + MRP + expiry joins the batch', async () => {
@@ -182,7 +182,7 @@ describe('a truck received in parts (R11e)', () => {
 
   it('vehicle number + date is the delivery: the same again continues the open truck, never a second one', async () => {
     const { manufacturerId } = await t.makeItem();
-    const h = { receipt_date: today(), vehicle_no: 'TN01ZZ0001', manufacturer_id: manufacturerId };
+    const h = { receipt_date: today(), supplier_invoice_no: 'SUP-1', supplier_invoice_date: today(), vehicle_no: 'TN01ZZ0001', manufacturer_id: manufacturerId };
     const first = (await t.post('/trucks', wh.token, h)).body;
     const again = (await t.post('/trucks', wh.token, { ...h, vehicle_no: 'tn01zz0001' })).body;
     assert.deepEqual([again.id, again.continued], [first.id, true]);
@@ -201,7 +201,7 @@ describe('a truck received in parts (R11e)', () => {
   it('the supplier invoice date can be up to the receiving date, never after it', async () => {
     const { manufacturerId } = await t.makeItem();
     const tomorrow = new Date(Date.parse(today()) + 86400000).toISOString().slice(0, 10);
-    const h = { receipt_date: today(), vehicle_no: t.unique('TN29IV'), manufacturer_id: manufacturerId };
+    const h = { receipt_date: today(), supplier_invoice_no: 'SUP-1', supplier_invoice_date: today(), vehicle_no: t.unique('TN29IV'), manufacturer_id: manufacturerId };
     const late = await t.post('/trucks', wh.token, { ...h, supplier_invoice_no: 'S1', supplier_invoice_date: tomorrow });
     assert.equal(late.status, 400);
     assert.match(late.body.error, /can't be after the receiving date/);

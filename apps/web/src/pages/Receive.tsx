@@ -61,6 +61,9 @@ export function Receive() {
     const next = ls.map((l, i) => (i === n ? { ...l, ...patch } : l));
     return started(next[next.length - 1]) ? [...next, isNewMfr ? { ...blankLine(), new_item: blankItem() } : blankLine()] : next;
   });
+  // The truck header must be complete before the first send, the supplier invoice included.
+  const missingHeader = !mfrChosen ? 'manufacturer' : !vehicle.trim() ? 'vehicle number' : !supInv.trim() ? 'supplier invoice number'
+    : !supInvDate ? 'supplier invoice date' : '';
   const totalBoxes = lines.reduce((s, l) => s + (Number(l.qty) || 0), 0);
 
   // Sends the lines on screen as one part of the truck; with `done`, it also closes the truck (R11e).
@@ -77,7 +80,7 @@ export function Receive() {
       // The first send creates the truck (vehicle + date); the same vehicle and date again continues it.
       const id = truckId ?? (await api<any>('/trucks', { body: {
         receipt_date: date, ...(isNewMfr ? { new_manufacturer: { name: newMfr } } : { manufacturer_id: Number(manufacturerId) }), vehicle_no: vehicle,
-        supplier_invoice_no: supInv || null, supplier_invoice_date: supInvDate || null } })).id;
+        supplier_invoice_no: supInv, supplier_invoice_date: supInvDate } })).id;
       setTruckId(id);
       const r = await api<any>(`/trucks/${id}/${done ? 'done' : 'parts'}`, { body: body.lines.length || !done ? body : {} });
       return { ...r, done, boxes: body.lines.reduce((t, l) => t + l.qty, 0) };
@@ -132,7 +135,7 @@ export function Receive() {
           )}
           <label>Vehicle no.</label><input value={vehicle} disabled={!!truckId} onChange={(e) => setVehicle(e.target.value.toUpperCase())} placeholder="TN29AB1234" />
           <span /><span />
-          <label>Supplier invoice</label><input value={supInv} disabled={!!truckId} onChange={(e) => setSupInv(e.target.value)} placeholder="optional" />
+          <label>Supplier invoice</label><input value={supInv} disabled={!!truckId} onChange={(e) => setSupInv(e.target.value)} placeholder="Invoice number" />
           <label>Invoice date</label><input type="date" value={supInvDate} max={date || todayIso()} disabled={!!truckId} onChange={(e) => setSupInvDate(e.target.value)} />
         </div>
 
@@ -211,9 +214,9 @@ export function Receive() {
         <div className="toolbar" style={{ marginTop: 10 }}>
           <span className="grow" />
           <span>Total qty: <b>{totalBoxes}</b></span>
-          {(!mfrChosen || !vehicle) && <span className="muted">Enter the {!mfrChosen ? 'manufacturer' : 'vehicle number'} to start</span>}
-          <button disabled={busy || !mfrChosen || !vehicle} onClick={() => send(false)}>{busy ? 'Sending…' : can('items.manage') ? 'Put into stock' : 'Send for approval'}</button>
-          <button className="secondary" disabled={busy || !mfrChosen || !vehicle} onClick={() => send(true)}
+          {missingHeader && <span className="muted">Enter the {missingHeader} to start</span>}
+          <button disabled={busy || !!missingHeader} onClick={() => send(false)}>{busy ? 'Sending…' : can('items.manage') ? 'Put into stock' : 'Send for approval'}</button>
+          <button className="secondary" disabled={busy || !!missingHeader} onClick={() => send(true)}
             title="Sends any lines on screen and closes the truck">Truck done</button>
         </div>
       </Section>

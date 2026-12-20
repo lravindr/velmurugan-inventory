@@ -112,7 +112,7 @@ describe('Admin', () => {
 
   it("doesn't receive stock, plan trucks or handle returns", async () => {
     const r = await t.post('/receipts', admin.token, {
-      receipt_date: today(), manufacturer_id: fixture.manufacturerId, vehicle_no: 'X',
+      receipt_date: today(), supplier_invoice_no: 'SUP-1', supplier_invoice_date: today(), manufacturer_id: fixture.manufacturerId, vehicle_no: 'X',
       lines: [{ item_id: fixture.itemId, mrp: 150, expiry: month(6), qty: 1 }],
     });
     assert.equal(r.status, 403);
@@ -124,7 +124,7 @@ describe('Admin', () => {
 describe('Receiving Agent', () => {
   it('receives stock, and it waits for a Super Admin', async () => {
     const r = await t.post('/receipts', receiving.token, {
-      receipt_date: today(), manufacturer_id: fixture.manufacturerId, vehicle_no: 'TN01',
+      receipt_date: today(), supplier_invoice_no: 'SUP-1', supplier_invoice_date: today(), manufacturer_id: fixture.manufacturerId, vehicle_no: 'TN01',
       lines: [{ item_id: fixture.itemId, mrp: 150, expiry: month(6), qty: 5 }],
     });
     assert.equal(r.status, 200, JSON.stringify(r.body));
@@ -144,7 +144,7 @@ describe('Receiving Agent', () => {
 describe('Delivery Agent', () => {
   it("can't receive stock, handle returns or take orders", async () => {
     const r = await t.post('/receipts', delivery.token, {
-      receipt_date: today(), manufacturer_id: fixture.manufacturerId, vehicle_no: 'TN01',
+      receipt_date: today(), supplier_invoice_no: 'SUP-1', supplier_invoice_date: today(), manufacturer_id: fixture.manufacturerId, vehicle_no: 'TN01',
       lines: [{ item_id: fixture.itemId, mrp: 150, expiry: month(6), qty: 5 }],
     });
     assert.equal(r.status, 403);
