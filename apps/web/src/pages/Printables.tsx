@@ -66,16 +66,19 @@ export function DeliveryNote() {
           {lines[0] && <div><b>{lines[0].store}</b> · {lines[0].area} · order {lines[0].order_no}</div>}</>} />
         <h3 style={{ margin: '8px 0 4px' }}>Barcodes to load</h3>
         <table className="print-table">
-          <thead><tr><th>Item</th><th>Packaging</th><th>Unit</th><th className="n">MRP</th><th className="n">Qty</th><th>Barcodes (qty)</th></tr></thead>
+          <thead><tr><th>Item</th><th>Packaging</th><th>Unit</th><th className="n">MRP</th><th className="n">Qty</th><th>Barcode</th></tr></thead>
           <tbody>
             {items.map((x: any) => (
               <tr key={x.sku_id}>
                 <td>{x.manufacturer} · {x.item}</td><td>{packaging(x)}</td><td>{pack(x)}</td><td className="n">{num(x.mrp)}</td>
                 <td className="n"><b>{num(x.planned)}</b>{x.scanned > 0 && x.scanned < x.planned && <div className="muted">{num(x.scanned)} loaded</div>}</td>
                 <td>
-                  {x.loaded.map((b: any) => <div key={`l${b.barcode}${b.swapped_from}`}>✓ <b>{b.barcode}</b> × {num(b.qty)}
+                  {/* One barcode: just the code. Split across barcodes: each code with how many of the qty it covers. */}
+                  {(() => { const split = x.loaded.length + x.to_load.length > 1; return <>
+                  {x.loaded.map((b: any) => <div key={`l${b.barcode}${b.swapped_from}`}>✓ <b>{b.barcode}</b>{split && <> × {num(b.qty)}</>}
                     {b.swapped_from && <> · <i>swap for {b.swapped_from}</i></>}</div>)}
-                  {x.to_load.map((b: any) => <div key={`t${b.barcode}`}>☐ <b>{b.barcode}</b> × {num(b.qty)}</div>)}
+                  {x.to_load.map((b: any) => <div key={`t${b.barcode}`}>☐ <b>{b.barcode}</b>{split && <> × {num(b.qty)}</>}</div>)}
+                  </>; })()}
                   {load.status === 'OPEN' && x.planned > x.scanned && x.to_load.reduce((t: number, b: any) => t + b.qty, 0) < x.planned - x.scanned &&
                     <div className="muted">Not enough free stock for the rest</div>}
                 </td>
