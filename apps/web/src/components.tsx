@@ -202,7 +202,7 @@ export function ItemPackInput({ value, onChange, units }: { value: string; onCha
   const { count, unit } = splitPack(value);
   return (
     <span className="row" style={{ gap: 4, flexWrap: 'nowrap' }}>
-      <NumberInput value={count} onChange={(c) => onChange(joinPack(c, unit))} placeholder="60" aria-label="How many in one packaging" style={{ width: 52 }} />
+      <NumberInput value={count} onChange={(c) => onChange(joinPack(c, unit))} aria-label="How many in one packaging" style={{ width: 52 }} />
       <UnitSelect value={unit} options={units.pack} onChange={(u) => onChange(joinPack(count, u))} label="Unit" width={82} />
     </span>
   );
