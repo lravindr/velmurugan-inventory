@@ -18,7 +18,7 @@ import { Dispatch } from './pages/Dispatch';
 import { Load } from './pages/Load';
 import { Invoices } from './pages/Invoices';
 import { CreditNotePrint, InvoicePrint, DeliveryNote } from './pages/Printables';
-import { ReceiveReturn, Returns } from './pages/Returns';
+import { Returns } from './pages/Returns';
 import { Reports } from './pages/Reports';
 
 const NAV: { to: string; label: string; cap?: Cap }[] = [
@@ -92,7 +92,6 @@ export function App() {
           {can('invoices.view') && <Route path="/invoices" element={<Invoices />} />}
           {can('invoices.view') && <Route path="/invoices/:id" element={<InvoicePrint />} />}
           {can('returns.receive') && <Route path="/returns" element={<Returns />} />}
-          {can('returns.receive') && <Route path="/returns/:id/receive" element={<ReceiveReturn />} />}
           {can('returns.receive') && <Route path="/credit-notes/:id" element={<CreditNotePrint />} />}
           {can('reports.view') && <Route path="/reports" element={<Reports />} />}
           {can('stock.view') && <Route path="/stock" element={<Stock />} />}

@@ -142,7 +142,7 @@
 | Edit / discard draft orders (submitted orders are fixed) | ✓ | ✓ own | ✓ own | | |
 | Plan trucks, Delivery Note, scan, close & invoice | ✓ | | | | ✓ |
 | View invoices (Invoices screen) | ✓ | ✓ | | | ✓ |
-| Returns (record, receive, credit note) | ✓ | | | ✓ | |
+| Returns (scan, return invoice) | ✓ | | | ✓ | |
 | Reports | all | all but commission | | | |
 | Commission report | ✓ | | | | |
 
@@ -155,12 +155,15 @@ All cells confirmed by the product owner (Dec 2026).
     who took the order and the Admins of the reductions.
 15. **Each load records vehicle number and driver name** (typed when the load is
     created; printed on the load sheet and invoices).
-16. **Returns are handled end to end by the Receiving Agent**, with no admin sign-off. When
-    goods come back, they find the store's invoice from the Returns page (they have no
-    Invoices screen), record the boxes coming back, and scan
-    them in: good boxes go straight back to sellable stock (same batch); anything damaged or
-    expired is written off there and then. Confirming creates the customer's **Credit Note**
-    (R24) at the invoice rates, for every box that arrived, good or damaged.
+16. **Returns are simple: returned goods are always bad** (product owner, Dec 2026). The
+    Receiving Agent handles them in one step, with no admin sign-off: find the store's invoice
+    on the Returns page (they have no Invoices screen), **scan every returned unit** (the batch
+    barcode, one scan = one unit; a unit must be of a batch that went out on that invoice, up
+    to what was invoiced less earlier returns), count any unit whose label is missing by item,
+    and confirm. Every returned unit is **written off** — nothing goes back to stock — and a
+    numbered **Return invoice** (R24) is created at once at the invoice rates. The store is
+    paid that amount in cash, outside the system. A return lowers the sales rep's figures in
+    the commission report in the month of the return (R38a).
 17. **Invoice grouping is flexible.** When closing a load, a store's loaded orders can be
     combined into one invoice or invoiced separately — staff choose (default: combined).
 
@@ -199,10 +202,10 @@ All cells confirmed by the product owner (Dec 2026).
 23. **Invoice numbers:** prefix + financial year + gap-free sequence, restarting every
     1 April, e.g. `VA/2026-27/00001`.
 
-24. **Returns are credit notes with their own series** — prefix + `CN` + financial year +
-    gap-free sequence, e.g. `VA/CN/2026-27/00001`, numbered in the FY the return is
-    recorded. Each return references its original invoice and is credited at that
-    invoice's locked rate. The original invoice is never edited.
+24. **Returns are return invoices with their own series** — prefix + `RET` + financial year +
+    gap-free sequence, e.g. `VA/RET/2026-27/00001`, numbered in the FY of the return. Each
+    references its original invoice and is priced at that invoice's locked rate. The original
+    invoice is never edited. (Returns made before Dec 2026 keep their `CN` numbers.)
 25. **Returns across financial years:** a return against a previous-FY invoice is
     recorded in the current FY; closed years' figures never change. Net sales for a
     period = invoices dated in the period − returns dated in the period. Invoice views
@@ -252,8 +255,8 @@ All cells confirmed by the product owner (Dec 2026).
 36a. **Delivery Note** (per truck): for each item + MRP, the barcodes to load, oldest expiry
     first, then the boxes per store. After loading it shows the barcodes actually loaded,
     with any swaps (R7). The invoices (items and prices per store) come from closing the load.
-37. **Returns with unknown/missing barcode:** recorded against the invoice by item + MRP
-    with no batch and written off on receipt (it can't go back to stock without a label).
+37. **Returns with unknown/missing barcode:** counted against the invoice by item + MRP,
+    with no batch, and written off like every returned unit.
 
 ## Reports & access
 38. **Reports in v1:** fixed set of stock, order, sales and rep reports, each exportable

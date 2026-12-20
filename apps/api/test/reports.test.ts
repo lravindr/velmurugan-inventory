@@ -29,9 +29,7 @@ before(async () => {
   const inv = (await t.post(`/loads/${load}/close`, del.token)).body.invoices[0];
   invoiceNo = inv.invoice_no;
   const v = (await t.get(`/invoices/${inv.id}`, del.token)).body;
-  const cn = (await t.post('/credit-notes', wh.token, { invoice_id: v.id, lines: [{ invoice_line_id: v.lines[0].id, qty: 2 }] })).body.id;
-  const rl = (await t.get(`/credit-notes/${cn}`, wh.token)).body.lines[0].id;
-  await t.post(`/credit-notes/${cn}/receive`, wh.token, { entries: await t.boxEntries([{ return_line_id: rl, barcode: f.barcode, condition: 'GOOD', qty: 2 }]) });
+  await t.post('/returns', wh.token, { invoice_id: v.id, scans: [f.barcode, f.barcode] });
 });
 after(async () => { await t.close(); });
 
@@ -90,10 +88,16 @@ describe('reports', () => {
     assert.equal((await t.get('/reports/reps', rep.token)).status, 403);
   });
 
-  it('stock ledger names the receipt, load and credit note behind each movement', async () => {
+  it('stock ledger names the receipt and load behind each movement; returned (bad) goods never come back in', async () => {
     const rows = (await run('stock-ledger', admin.token, `?q=${f.barcode}`)).body.rows;
-    assert.deepEqual(rows.map((r: any) => r.reason), ['RECEIPT', 'LOAD_OUT', 'RETURN_GOOD', 'RETURN_GOOD'], 'one row per returned box');
+    assert.deepEqual(rows.map((r: any) => r.reason), ['RECEIPT', 'LOAD_OUT']);
     assert.match(rows[1].ref, /LOAD/);
-    assert.match(rows[2].ref, /CN/);
+  });
+
+  it('the commission report leads with what the rep sold net of returns (R38a)', async () => {
+    const r = (await run('rep-commission', t.adminToken)).body;
+    assert.deepEqual(r.columns.slice(5, 7).map((c: any) => c.key), ['net_boxes', 'net_value']);
+    const mine = r.rows.find((x: any) => x.rep && x.invoiced === 6);
+    assert.deepEqual([mine.net_boxes, Number(mine.net_value)], [4, 7800], '6 invoiced − 2 returned');
   });
 });

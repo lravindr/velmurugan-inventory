@@ -53,7 +53,7 @@ Other commands:
 | Command | What it does |
 |---|---|
 | `npm run typecheck` | Type-checks API and web |
-| `npm test` | API integration tests (183 tests, ~6 s). Each test file gets a fresh `vinv_test` database; your `vinv` data is never touched |
+| `npm test` | API integration tests (177 tests, ~6 s). Each test file gets a fresh `vinv_test` database; your `vinv` data is never touched |
 | `npm run db:reset` | **Deletes all data**, recreates the schema and the superadmin user |
 
 `DATABASE_URL` (default `postgres:///vinv`) and `PORT` (default `3001`) configure the API.

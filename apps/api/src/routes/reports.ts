@@ -253,10 +253,10 @@ export const REPORTS: Record<string, Report> = {
     }),
   },
   'credit-note-register': {
-    title: 'Credit note register', group: 'Sales', cap: 'orders.manage', params: ['period', 'district'],
+    title: 'Return invoice register', group: 'Sales', cap: 'orders.manage', params: ['period', 'district'],
     run: async (p) => ({
-      columns: [c('cn_no', 'Credit note'), c('cn_date', 'Date', 'date'), c('invoice_no', 'Invoice'), c('invoice_date', 'Invoice date', 'date'),
-        c('store_name', 'Store'), c('district', 'District'), c('boxes', 'Qty', 'int'), c('damaged', 'Damaged (written off)', 'int'), c('total', 'Credit', 'money'), c('received_by', 'Received by')],
+      columns: [c('cn_no', 'Return invoice'), c('cn_date', 'Date', 'date'), c('invoice_no', 'Invoice'), c('invoice_date', 'Invoice date', 'date'),
+        c('store_name', 'Store'), c('district', 'District'), c('boxes', 'Qty', 'int'), c('total', 'Paid', 'money'), c('received_by', 'Received by')],
       rows: await rows(pool, `
         SELECT cn.cn_no, cn.cn_date, v.invoice_no, v.invoice_date, v.store_name, v.district,
                (SELECT sum(received_qty) FROM return_line WHERE credit_note_id = cn.id)::int AS boxes,
@@ -284,12 +284,12 @@ export const REPORTS: Record<string, Report> = {
   },
   'rep-commission': {
     title: 'Sales rep volume (for commission)', group: 'Reps', cap: 'reports.commission', params: ['period', 'rep'],
-    note: 'Per rep and item in the period: units ordered (by order date), invoiced (by invoice date) and returned (by credit-note date). Net = invoiced − returned. Commission itself is worked out outside the system.',
+    note: 'Per rep and item in the period: what the rep sold, net of returns — units invoiced (by invoice date) less units returned (by return-invoice date, so a return lowers the month it happens in). Ordered, invoiced and returned are shown after. Commission itself is worked out outside the system.',
     run: async (p, req) => ({
       columns: [c('rep', 'Rep'), c('company', 'Company'), c('item_group', 'Group'), c('item', 'Item'), c('mrp', 'MRP', 'money'),
+        c('net_boxes', 'Qty sold (net of returns)', 'int'), c('net_value', 'Value (net of returns)', 'money'),
         c('ordered', 'Ordered qty', 'int'), c('invoiced', 'Invoiced qty', 'int'), c('invoiced_value', 'Invoiced value', 'money'),
-        c('returned', 'Returned qty', 'int'), c('returned_value', 'Returned value', 'money'),
-        c('net_boxes', 'Net qty', 'int'), c('net_value', 'Net value', 'money')],
+        c('returned', 'Returned qty', 'int'), c('returned_value', 'Returned value', 'money')],
       rows: await rows(pool, `
         WITH x AS (
           SELECT o.rep_id, l.sku_id, (l.qty_ordered - l.qty_cancelled) AS ordered, 0 AS invoiced, 0::numeric AS invoiced_value, 0 AS returned, 0::numeric AS returned_value
