@@ -86,7 +86,6 @@ export function DeliveryNote() {
           <tfoot><tr><td colSpan={4} className="n"><b>Total qty</b></td><td className="n"><b>{num(items.reduce((t: number, x: any) => t + x.planned, 0))}</b></td>
             <td>{swaps > 0 && `${num(swaps)} swap(s) for a unit of the same item + MRP`}</td></tr></tfoot>
         </table>
-        <div className="sign"><span>Loaded by</span><span>Checked by</span></div>
       </div>
     </>
   );
