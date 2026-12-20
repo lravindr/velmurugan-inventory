@@ -19,21 +19,38 @@ after(async () => { await t.close(); });
 const stock = async (skuId: number) => (await t.get('/stock', t.adminToken)).body.find((s: any) => s.sku_id === skuId);
 const order = (id: number, token = t.adminToken) => t.get(`/orders/${id}`, token);
 
-describe('drafts', () => {
-  it('reserve nothing until submitted', async () => {
+describe('an order reserves the moment a line is added (R1, R2, R21)', () => {
+  it('a new order is live at once: numbered, every line reserved, the store-tier price locked', async () => {
     const f = await t.stockedItem(10);
-    const { storeId } = await t.makeStore();
-    const d = await t.post('/orders', rep.token, { store_id: storeId, lines: [{ sku_id: f.skuId, qty: 8 }] });
-    assert.equal(d.status, 200);
-    assert.equal((await stock(f.skuId)).reserved_qty, 0);
-    const o = (await order(d.body.id, rep.token)).body;
-    assert.equal(o.status, 'DRAFT');
-    assert.equal(o.order_no, null);
-    assert.equal(o.lines[0].rate, 2000, 'shows the store tier price before submitting');
-    assert.equal(o.lines[0].rate_is_locked, false);
+    const { storeId } = await t.makeStore(2);
+    const r = await t.placeOrder(rep.token, storeId, [{ sku_id: f.skuId, qty: 4 }]);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.match(r.body.order_no, new RegExp(`^VA/ORD/${currentFy()}/\\d{5}$`));
+    const s = await stock(f.skuId);
+    assert.deepEqual([s.physical_qty, s.reserved_qty, s.available_qty], [10, 4, 6], 'others see it at once');
+    const o = (await order(r.orderId, rep.token)).body;
+    assert.deepEqual([o.status, o.lines[0].rate, o.lines[0].rate_is_locked, Number(o.value)], ['SUBMITTED', 1950, true, 7800]);
+    assert.equal(o.can_change, true);
   });
 
-  it('merge repeated items and drop zero quantities', async () => {
+  it('each change is reserved or released at once; more than is free is refused and nothing changes', async () => {
+    const f = await t.stockedItem(10);
+    const { storeId } = await t.makeStore();
+    const r = await t.placeOrder(rep.token, storeId, []);
+    const set = (qty: number) => t.put(`/orders/${r.orderId}/lines`, rep.token, { lines: [{ sku_id: f.skuId, qty }] });
+    assert.equal((await set(2)).status, 200);
+    assert.equal((await stock(f.skuId)).reserved_qty, 2);
+    assert.equal((await set(5)).status, 200);
+    assert.equal((await stock(f.skuId)).reserved_qty, 5);
+    const over = await set(12);
+    assert.equal(over.status, 409);
+    assert.equal(over.body.details[0].reason, 'not enough stock');
+    assert.equal((await stock(f.skuId)).reserved_qty, 5, 'unchanged');
+    assert.equal((await set(0)).status, 200);
+    assert.equal((await stock(f.skuId)).reserved_qty, 0, '0 removes the line and releases it');
+  });
+
+  it('merges repeated items and drops zero quantities', async () => {
     const a = await t.stockedItem(10);
     const b = await t.stockedItem(10);
     const { storeId } = await t.makeStore();
@@ -42,7 +59,7 @@ describe('drafts', () => {
     assert.deepEqual(lines.map((l: any) => [l.sku_id, l.qty_ordered]), [[a.skuId, 5]]);
   });
 
-  it('reject fractional or negative quantities and archived stores', async () => {
+  it('rejects fractional or negative quantities and archived stores', async () => {
     const f = await t.stockedItem(10);
     const { storeId } = await t.makeStore();
     assert.equal((await t.post('/orders', rep.token, { store_id: storeId, lines: [{ sku_id: f.skuId, qty: 1.5 }] })).status, 400);
@@ -50,25 +67,8 @@ describe('drafts', () => {
     await t.post(`/stores/${storeId}/archive`, t.adminToken, { reason: 'CLOSED' });
     assert.equal((await t.post('/orders', rep.token, { store_id: storeId })).status, 400);
   });
-});
 
-describe('submitting (R1, R2, R21)', () => {
-  it('reserves every line, numbers the order and locks the store-tier price', async () => {
-    const f = await t.stockedItem(10);
-    const { storeId } = await t.makeStore(2);
-    const r = await t.placeOrder(rep.token, storeId, [{ sku_id: f.skuId, qty: 4 }]);
-    assert.equal(r.status, 200);
-    assert.match(r.body.order_no, new RegExp(`^VA/ORD/${currentFy()}/\\d{5}$`));
-    const s = await stock(f.skuId);
-    assert.deepEqual([s.physical_qty, s.reserved_qty, s.available_qty], [10, 4, 6]);
-    const o = (await order(r.orderId, rep.token)).body;
-    assert.equal(o.status, 'SUBMITTED');
-    assert.equal(o.lines[0].rate, 1950);
-    assert.equal(o.lines[0].rate_is_locked, true);
-    assert.equal(o.value, 7800);
-  });
-
-  it('rejects the whole order when any line is short, and lists the short lines', async () => {
+  it('a change with any short line is refused whole, listing the short lines', async () => {
     const plenty = await t.stockedItem(50);
     const scarce = await t.stockedItem(3);
     const { storeId } = await t.makeStore();
@@ -78,7 +78,6 @@ describe('submitting (R1, R2, R21)', () => {
     assert.deepEqual({ ...r.body.details[0], item: undefined },
       { sku_id: scarce.skuId, item: undefined, mrp: 150, wanted: 4, available: 3, reason: 'not enough stock' });
     assert.equal((await stock(plenty.skuId)).reserved_qty, 0, 'the good line was not reserved either');
-    assert.equal((await order(r.orderId, rep.token)).body.status, 'DRAFT', 'stays a draft to fix and resubmit');
   });
 
   it('refuses MRPs without rates', async () => {
@@ -105,25 +104,14 @@ describe('submitting (R1, R2, R21)', () => {
     assert.equal((await order(r.orderId)).body.lines[0].rate, 2000);
   });
 
-  it('never promises the same last boxes twice when two reps submit at once', async () => {
+  it('never promises the same last units twice when several reps order at once — stock never goes below zero', async () => {
     const f = await t.stockedItem(10);
     const { storeId } = await t.makeStore();
-    const drafts = await Promise.all([rep, rep2, rep, rep2, rep].map((u) =>
-      t.post('/orders', u.token, { store_id: storeId, lines: [{ sku_id: f.skuId, qty: 3 }] }).then((d) => ({ u, id: d.body.id }))));
-    const results = await Promise.all(drafts.map(({ u, id }) => t.post(`/orders/${id}/submit`, u.token)));
-    assert.equal(results.filter((r) => r.status === 200).length, 3, '3 × 3 = 9 of 10 boxes');
+    const results = await Promise.all([rep, rep2, rep, rep2, rep].map((u) => t.placeOrder(u.token, storeId, [{ sku_id: f.skuId, qty: 3 }])));
+    assert.equal(results.filter((r) => r.status === 200).length, 3, '3 × 3 = 9 of 10');
     assert.equal(results.filter((r) => r.status === 409).length, 2);
     const s = await stock(f.skuId);
-    assert.equal(s.reserved_qty, 9);
-    assert.equal(s.available_qty, 1);
-  });
-
-  it('cannot submit twice', async () => {
-    const f = await t.stockedItem(10);
-    const { storeId } = await t.makeStore();
-    const r = await t.placeOrder(rep.token, storeId, [{ sku_id: f.skuId, qty: 1 }]);
-    assert.equal((await t.post(`/orders/${r.orderId}/submit`, rep.token)).status, 400);
-    assert.equal((await stock(f.skuId)).reserved_qty, 1);
+    assert.deepEqual([s.reserved_qty, s.available_qty], [9, 1]);
   });
 });
 
@@ -152,25 +140,31 @@ describe('who sees and changes what (R12, R13)', () => {
     assert.equal((await t.get('/orders', wh.token)).status, 403);
   });
 
-  it('once submitted, an order can be neither edited nor cancelled, by anyone; a draft can (R13)', async () => {
+  it('the rep changes or cancels an order only until its Delivery Note; then it is with the Delivery Agent (R13)', async () => {
     const f = await t.stockedItem(10);
     const { storeId } = await t.makeStore();
+    const gone = await t.placeOrder(rep.token, storeId, [{ sku_id: f.skuId, qty: 2 }]);
+    assert.equal((await t.post(`/orders/${gone.orderId}/cancel`, rep.token)).status, 200, 'an open order can be cancelled');
+    assert.equal((await order(gone.orderId)).body.status, 'CANCELLED');
+    assert.equal((await stock(f.skuId)).reserved_qty, 0, 'its stock is released');
+
     const r = await t.placeOrder(rep.token, storeId, [{ sku_id: f.skuId, qty: 3 }]);
+    assert.equal((await t.put(`/orders/${r.orderId}/lines`, rep.token, { lines: [{ sku_id: f.skuId, qty: 4 }] })).status, 200);
+    const dn = await t.post(`/orders/${r.orderId}/delivery-note`, rep.token);
+    assert.equal(dn.status, 200, JSON.stringify(dn.body));
+    assert.match(dn.body.load_no, /\/DN\//);
     for (const tok of [rep.token, t.adminToken]) {
       const edit = await t.put(`/orders/${r.orderId}/lines`, tok, { lines: [{ sku_id: f.skuId, qty: 1 }] });
       assert.equal(edit.status, 409);
-      assert.match(edit.body.error, /can't be changed/);
-      const cancel = await t.post(`/orders/${r.orderId}/cancel`, tok);
-      assert.equal(cancel.status, 409);
-      assert.match(cancel.body.error, /can't be cancelled/);
+      assert.match(edit.body.error, /with the Delivery Agent/);
+      assert.equal((await t.post(`/orders/${r.orderId}/cancel`, tok)).status, 409);
     }
-    assert.equal((await order(r.orderId, rep.token)).body.can_change, false);
-    assert.equal((await stock(f.skuId)).reserved_qty, 3, "still reserved");
-
-    const draft = (await t.post('/orders', rep.token, { store_id: storeId, lines: [{ sku_id: f.skuId, qty: 2 }] })).body.id;
-    assert.equal((await order(draft, rep.token)).body.can_change, true);
-    assert.equal((await t.put(`/orders/${draft}/lines`, rep.token, { lines: [{ sku_id: f.skuId, qty: 4 }] })).status, 200);
-    assert.equal((await t.post(`/orders/${draft}/cancel`, rep.token)).status, 200, 'a draft can be discarded');
+    assert.equal((await t.post(`/orders/${r.orderId}/delivery-note`, rep.token)).status, 409, 'one Delivery Note per order');
+    const o = (await order(r.orderId, rep.token)).body;
+    assert.deepEqual([o.can_change, o.can_hand_off, o.delivery_note_status], [false, false, 'OPEN']);
+    assert.equal((await stock(f.skuId)).reserved_qty, 4, 'still reserved');
+    const empty = await t.placeOrder(rep.token, storeId, []);
+    assert.equal((await t.post(`/orders/${empty.orderId}/delivery-note`, rep.token)).status, 400, 'nothing to deliver');
   });
 });
 
@@ -217,18 +211,15 @@ describe('automatic reduction when stock drops (R14, R31)', () => {
     assert.equal((await stock(f.skuId)).reserved_qty, 0);
   });
 
-  it('does not cut boxes already planned on a truck', async () => {
+  it('does not cut units already on a Delivery Note', async () => {
     const f = await t.stockedItem(10);
-    const { storeId, districtId } = await t.makeStore();
-    const r = await t.placeOrder(rep.token, storeId, [{ sku_id: f.skuId, qty: 10 }]);
-    const load = await t.post('/loads', t.adminToken, { district_id: districtId, vehicle_no: 'A', driver_name: 'B' });
-    await t.post(`/loads/${load.body.id}/orders`, t.adminToken, { order_ids: [r.orderId] });
-    const line = (await t.get(`/loads/${load.body.id}`, t.adminToken)).body.lines[0];
-    await t.put(`/loads/${load.body.id}/lines/${line.id}`, t.adminToken, { planned_qty: 7 });
+    const { storeId } = await t.makeStore();
+    const handed = await t.placeOrder(rep.token, storeId, [{ sku_id: f.skuId, qty: 6 }]);
+    await t.post(`/orders/${handed.orderId}/delivery-note`, rep.token);
+    const open = await t.placeOrder(rep2.token, storeId, [{ sku_id: f.skuId, qty: 4 }]);
     await t.changeStock(f.batchId, -5);
-    const l = (await order(r.orderId)).body.lines[0];
-    assert.equal(l.open_qty, 7, 'only the 3 unplanned boxes could be cut');
-    assert.equal(l.auto_reduced, 3);
+    assert.equal((await order(handed.orderId)).body.lines[0].open_qty, 6, 'the Delivery Note is untouched');
+    assert.equal((await order(open.orderId)).body.lines[0].auto_reduced, 4);
   });
 });
 

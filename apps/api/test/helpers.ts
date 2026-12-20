@@ -112,11 +112,28 @@ export async function startTestApp() {
   }
 
   /** Draft + submit in one go; returns the full API response of the submit. */
+  /** A new order with its lines, reserved at once (R2); a refusal (e.g. short stock) comes back as the response. */
   async function placeOrder(token: string, storeId: number, lines: { sku_id: number; qty: number }[]) {
-    const draft = await post('/orders', token, { store_id: storeId, lines });
-    if (draft.status !== 200) throw new Error(`draft: ${JSON.stringify(draft.body)}`);
-    const r = await post(`/orders/${draft.body.id}/submit`, token);
-    return { ...r, orderId: draft.body.id as number };
+    const r = await post('/orders', token, { store_id: storeId, lines });
+    return { ...r, orderId: r.body?.id as number };
+  }
+
+  /**
+   * An order through to its invoice (R3): the rep generates the Delivery Note, a Delivery Agent scans `scans` (batch
+   * barcode → units) and confirms, the rep generates the invoice. Returns the invoice, the Delivery Note id and each response.
+   */
+  async function deliver(repToken: string, agentToken: string, orderId: number, scans: Record<string, number>) {
+    const dn = await post(`/orders/${orderId}/delivery-note`, repToken);
+    if (dn.status !== 200) throw new Error(`delivery note: ${JSON.stringify(dn.body)}`);
+    for (const [barcode, n] of Object.entries(scans)) {
+      const r = await scanBoxes(dn.body.id, agentToken, barcode, n);
+      if (r.status !== 200) throw new Error(`scan: ${JSON.stringify(r.body)}`);
+    }
+    const confirm = await post(`/loads/${dn.body.id}/confirm`, agentToken);
+    if (confirm.status !== 200) throw new Error(`confirm: ${JSON.stringify(confirm.body)}`);
+    const inv = await post(`/loads/${dn.body.id}/invoice`, repToken);
+    if (inv.status !== 200) throw new Error(`invoice: ${JSON.stringify(inv.body)}`);
+    return { invoice: inv.body.invoices[0], dnId: dn.body.id as number };
   }
 
   async function sql<T = any>(text: string, params: unknown[] = []): Promise<T[]> {
@@ -178,7 +195,7 @@ export async function startTestApp() {
   }
 
   return { app, pool, call, get, post, put, csv, login, adminToken, makeUser, makeItem, receive, stockedItem, makeStore, placeOrder, sql, unique, close,
-           changeStock, boxCodes, scanBoxes, boxEntries };
+           changeStock, boxCodes, scanBoxes, boxEntries, deliver };
 }
 
 export type TestApp = Awaited<ReturnType<typeof startTestApp>>;

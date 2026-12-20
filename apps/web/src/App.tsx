@@ -88,7 +88,7 @@ export function App() {
           {can('orders.create') && <Route path="/orders" element={<Orders />} />}
           {can('dispatch.scan') && <Route path="/dispatch" element={<Dispatch />} />}
           {can('dispatch.scan') && <Route path="/loads/:id" element={<Load />} />}
-          {can('dispatch.scan') && <Route path="/loads/:id/sheet" element={<DeliveryNote />} />}
+          {(can('dispatch.scan') || can('orders.create')) && <Route path="/loads/:id/sheet" element={<DeliveryNote />} />}
           {can('invoices.view') && <Route path="/invoices" element={<Invoices />} />}
           {can('invoices.view') && <Route path="/invoices/:id" element={<InvoicePrint />} />}
           {(can('returns.receive') || can('returns.view')) && <Route path="/returns" element={<Returns />} />}

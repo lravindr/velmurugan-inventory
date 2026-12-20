@@ -20,15 +20,12 @@ before(async () => {
   admin = await t.makeUser('ADMIN');
   del = await t.makeUser('DELIVERY');
   f = await t.stockedItem(20);
-  const { storeId, districtId } = await t.makeStore(2, 'SALEM');
+  const { storeId } = await t.makeStore(2, 'SALEM');
   await t.sql("UPDATE store SET distance = 'FAR' WHERE id = $1", [storeId]);
   const o = await t.placeOrder(rep2.token, storeId, [{ sku_id: f.skuId, qty: 6 }]);
-  const load = (await t.post('/loads', del.token, { district_id: districtId, vehicle_no: 'tn29ab1234', driver_name: 'Murugan' })).body.id;
-  await t.post(`/loads/${load}/orders`, del.token, { order_ids: [o.orderId] });
-  await t.scanBoxes(load, del.token, f.barcode, 6);
-  const inv = (await t.post(`/loads/${load}/close`, del.token)).body.invoices[0];
+  const inv = (await t.deliver(rep2.token, del.token, o.orderId, { [f.barcode]: 6 })).invoice;
   invoiceNo = inv.invoice_no;
-  const v = (await t.get(`/invoices/${inv.id}`, del.token)).body;
+  const v = (await t.get(`/invoices/${inv.id}`, t.adminToken)).body;
   await t.post('/returns', wh.token, { invoice_id: v.id, scans: [f.barcode, f.barcode] });
 });
 after(async () => { await t.close(); });
@@ -67,7 +64,7 @@ describe('reports', () => {
       assert.equal((await run('rep-orders-by-month', u.token)).status, 403);
     }
     const sa = await ids(admin.token);
-    assert.ok(sa.includes('sales') && sa.includes('stock-summary') && !sa.includes('loads'));
+    assert.ok(sa.includes('sales') && sa.includes('stock-summary') && sa.includes('loads'));
     assert.ok(!sa.includes('stock-value') && !sa.includes('margin'), 'no cost reports (R19)');
     assert.ok(!sa.includes('rep-commission'), 'commission is for the Super Admin only');
     assert.equal((await run('nope')).status, 404);
@@ -91,7 +88,7 @@ describe('reports', () => {
   it('stock ledger names the receipt and load behind each movement; returned (bad) goods never come back in', async () => {
     const rows = (await run('stock-ledger', admin.token, `?q=${f.barcode}`)).body.rows;
     assert.deepEqual(rows.map((r: any) => r.reason), ['RECEIPT', 'LOAD_OUT']);
-    assert.match(rows[1].ref, /LOAD/);
+    assert.match(rows[1].ref, /DN/);
   });
 
   it('the commission report leads with what the rep sold net of returns (R38a)', async () => {

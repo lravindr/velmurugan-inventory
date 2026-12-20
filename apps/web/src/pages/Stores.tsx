@@ -175,7 +175,7 @@ function StoreForm({ store, districts, onClose, onSaved }: { store: any; distric
       {archiving ? (
         <>
           <p style={{ marginTop: 0 }}>Archive <b>{store.name}</b>? It will disappear from every list, order screen, invoice list and report.
-            Not allowed while it has orders waiting for a truck or returns waiting to be received.</p>
+            Not allowed while it has orders not invoiced yet.</p>
           <div className="form">
             <label>Reason</label>
             <div>{Object.entries(ARCHIVE_REASON).map(([v, l]) => (

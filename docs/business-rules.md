@@ -13,32 +13,33 @@
 1. **No over-ordering.** An order line can only be accepted if the quantity is available
    (Available = Physical − Reserved). Otherwise it is denied. Reservations are always
    backed by physical stock in the warehouse.
-2. **All-or-nothing orders.** If any line in an order exceeds available stock, the whole
-   order is rejected. The rep builds the order as a draft (availability shown as guidance,
-   nothing reserved), then submits; submission checks every line and reserves all of them
-   in one transaction, or reserves nothing and reports which lines are short.
+2. **Reserved the moment it's added** (product owner, Dec 2026). Reps often take orders for
+   several customers at once and an order can stay open for hours, so there is no draft:
+   each line is reserved as soon as the rep adds it, and everyone sees the lower
+   availability at once. A line (or a quantity increase) that isn't fully available is
+   refused, so stock can never be promised twice or go below zero.
 
 ## Invoicing & delivery
-3. **Invoice on delivery day, per truck load.** Accepted orders stay reserved until they
-   are planned onto a truck. On delivery day, reserved orders are loaded onto trucks
-   according to truck capacity, and invoices are generated for what goes on the load.
-4. **Orders can be split across loads.** If an order doesn't fit, part of it is loaded and
-   invoiced now; the remainder stays reserved and is invoiced on a later load. One order
-   can therefore have several invoices.
-4a. **Trucks are assigned by district.** A load is planned for a district and carries
-    orders for that district's stores (a district has many stores). A truck carries only
-    one district; a district can get several trucks on the same day. There is no fixed
-    schedule. The **Delivery Agent** chooses the district, then the **stores** to visit on
-    the trip; each chosen store's waiting orders go on the truck. The Delivery Agent loads
-    it, closes it and prints one invoice per store. Delivery itself (and payment) is
-    outside the system: its job ends when the truck is loaded and invoiced.
-5. **Truck capacity is judged by staff.** The system does not calculate fit; loading staff
-   choose what goes on each truck and the system records it. If fewer boxes are loaded than
-   ordered (e.g. a box found damaged), the invoice covers what was loaded and the rest stays
-   on the order, reserved, for the next truck.
-6. **Loaded = delivered.** Physical stock leaves (and the reservation is released) when
-   goods are loaded and invoiced. No undelivered/re-delivery flow; any exception is
-   handled as a normal sales return.
+3. **One order → one Delivery Note → one invoice; there are no trucks** (product owner, Dec
+   2026: grouping orders onto trucks was too hard to run). The flow is:
+   a. **Sales Rep — order:** picks the store and adds items, each reserved at once (R2).
+      While the order is open the rep can change quantities (0 removes a line) and can
+      **cancel** it, which releases everything it reserved.
+   b. **Sales Rep — Delivery Note:** generating it hands the order to the Delivery Agents.
+      From then on the rep can't change or cancel it.
+   c. **Delivery Agent — load:** any Delivery Agent picks up a waiting Delivery Note; the
+      first to scan it takes it. They scan every unit (oldest batches suggested, another
+      batch of the same item + MRP allowed, R7), may **reduce** a quantity or **remove** an
+      item (released back to stock at once), but can't cancel the order. **Confirm loaded**
+      fixes the quantities at what was scanned.
+   d. **Sales Rep — invoice:** generates the invoice for exactly what was confirmed. Stock
+      leaves the warehouse then and the reservation ends. A customer with several orders
+      gets several invoices.
+4. **No vehicle or driver** is recorded; delivery itself and payment are outside the
+   system: its job ends when the order is loaded and invoiced.
+5. **Loaded = delivered.** Any exception after invoicing is handled as a return (R16).
+6. **An unfinished order stays reserved** until the rep hands it off, changes or cancels it;
+   old open orders are flagged to the Admin (stale orders, R22).
 7. **Same item + MRP = same product.** Reservations are held at item + MRP level, not per
    batch, and reps see one product. The **Delivery Note** lists the barcodes to load for
    each item + MRP, **oldest expiry first**. If a listed barcode can't be found, the
@@ -63,19 +64,19 @@
     - **Admin:** Dashboard; everyone's orders; stores and areas; price proposals (Rate
       Update, R11a); **item grouping**; invoices; reports (sales, stock).
     - **Sales Rep** (sometimes called "Sales Admin"): talks to customers, takes orders and adds new stores (R41);
-      sees only their own orders. No Dashboard, Rate Update, Invoices or Reports — they
-      start on Orders. Their Inventory page lists only what they can order now: free boxes of
+      sees only their own orders. Generates each order's **Delivery Note** and, once the
+      Delivery Agent confirms it, its **invoice** (R3). No Dashboard, Rate Update or Reports —
+      they start on Orders, and see their own orders' invoices. Their Inventory page lists only what they can order now: free boxes of
       rated, active items (company, group, item, unit, MRP, available). Paid commission on volume — worked out outside the system from the
       Super Admin's commission report (R38a).
     - **Receiving Agent:** receives and labels trucks; every receipt's prices wait for a
       Super Admin (R11b). Handles **returns end to end** (R16). Sees
       only their own receipts (waiting, posted, labels); no Dashboard, Stock, Stores,
       Invoices or Reports screens — they start on Receive.
-    - **Delivery Agent:** plans the truck (district → stores), loads it by barcode from
-      the Delivery Note, closes it and prints the invoices (R4a, R7). Only Dispatch and
-      Invoices: no Dashboard, Stock or Stores screens — they start on Dispatch. They see
-      only their own trucks and those trucks' invoices (the district overview shows every
-      district's waiting orders, to plan from).
+    - **Delivery Agent:** picks up waiting Delivery Notes (any agent; the first to scan
+      takes it), loads each by barcode, reduces or removes items if needed and confirms it
+      (R3, R7). No invoicing, no cancelling. Only Dispatch: no Dashboard, Inventory or Stores
+      screens. They see the waiting Delivery Notes and the ones they took.
 11. **Rates are Super Admin only.** Others can see rates but not
     change them directly.
 11a. **Price approvals.** An Admin can *propose* R1/R2/R3 for an item + MRP from
@@ -121,9 +122,10 @@
     ownership). Concurrent work is safe: an order line can be on
     only one open load at a time, stock changes are transactional, and every action
     records the user who did it.
-13. **Once submitted, an order is fixed** (product owner, Dec 2026): nobody can edit or
-    cancel it. It stays reserved until it goes on a truck. Only a draft can be changed or
-    discarded. (Automatic reductions when stock falls short, R14, still apply.)
+13. **Orders change only while open** (product owner, Dec 2026): the rep changes quantities
+    or cancels until the Delivery Note is generated; after that only the Delivery Agent
+    can reduce or remove items. (Automatic reductions when stock falls short, R14, still
+    apply to open orders.)
 
 | Capability | Super Admin | Admin | Sales Rep | Receiving Agent | Delivery Agent |
 |---|---|---|---|---|---|
@@ -140,7 +142,8 @@
 | Stores screen (view) | ✓ | ✓ | ✓ | | |
 | Create & submit orders | ✓ | ✓ | ✓ own | | |
 | Edit / discard draft orders (submitted orders are fixed) | ✓ | ✓ own | ✓ own | | |
-| Plan trucks, Delivery Note, scan, close & invoice | ✓ | | | | ✓ |
+| Generate Delivery Note and invoice (own orders) | ✓ | | ✓ | | |
+| Load a Delivery Note: scan, reduce/remove, confirm | ✓ | | | | ✓ |
 | View invoices (Invoices screen) | ✓ | ✓ | | | ✓ |
 | Take returns (scan; print that Return invoice the same day) | ✓ | | | ✓ | |
 | Return invoices list (see, print, pay) | ✓ | ✓ | | | |
@@ -167,8 +170,7 @@ All cells confirmed by the product owner (Dec 2026).
     Admin and Super Admin see the list of Return invoices; the agent can open just the one they
     took, on the day they took it — whoever takes the goods doesn't control the payout. A return lowers the sales rep's figures in
     the commission report in the month of the return (R38a).
-17. **Invoice grouping is flexible.** When closing a load, a store's loaded orders can be
-    combined into one invoice or invoiced separately — staff choose (default: combined).
+17. **One invoice per order**, generated by the rep from the confirmed Delivery Note (R3).
 
 ## Units, cost & pricing
 18. **Whole units only, with two item units.** Stock, orders, loads and invoices are counted in
@@ -252,12 +254,12 @@ All cells confirmed by the product owner (Dec 2026).
 ## Orders & loading
 34. **No discounts or schemes** — stores pay their R1/R2/R3 rate only.
 35. **No minimum order value.**
-36. **Loading controls:** wrong item/MRP or over-scan is refused; a load can't close until
-    every planned line is scanned, removed or split; the Delivery Note is printed before
-    loading; invoices are locked once the load closes.
-36a. **Delivery Note** (per truck): for each item + MRP, the barcodes to load, oldest expiry
-    first, then the boxes per store. After loading it shows the barcodes actually loaded,
-    with any swaps (R7). The invoices (items and prices per store) come from closing the load.
+36. **Loading controls:** wrong item/MRP or over-scan is refused; a Delivery Note can't be
+    confirmed until every line is scanned or reduced to what was scanned; invoices are
+    locked once generated.
+36a. **Delivery Note** (per order, generated by the rep): for each item + MRP, the barcodes
+    to load, oldest expiry first. After loading it shows the barcodes actually loaded, with
+    any swaps (R7).
 37. **Returns with unknown/missing barcode:** counted against the invoice by item + MRP,
     with no batch, and written off like every returned unit.
 

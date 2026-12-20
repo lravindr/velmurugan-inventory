@@ -45,11 +45,10 @@ describe('goods are labelled at unloading; the Super Admin approves the prices (
     assert.deepEqual(onStock.map((x: any) => [x.physical_qty, x.pending_qty]), [[0, 2]], 'boxes waiting for approval still show on Stock');
 
     // A rep can't book them, and they can't be loaded.
-    const { storeId, districtId } = await t.makeStore();
+    const { storeId } = await t.makeStore();
     assert.equal((await t.placeOrder(rep.token, storeId, [{ sku_id: f.skuId, qty: 3 }])).status, 409, 'only 2 can be reserved');
     const o = await t.placeOrder(rep.token, storeId, [{ sku_id: f.skuId, qty: 2 }]);
-    const load = (await t.post('/loads', del.token, { district_id: districtId, vehicle_no: 'TN1', driver_name: 'D' })).body.id;
-    await t.post(`/loads/${load}/orders`, del.token, { order_ids: [o.orderId] });
+    const load = (await t.post(`/orders/${o.orderId}/delivery-note`, rep.token)).body.id;
     const scan = await t.post(`/loads/${load}/scan`, del.token, { barcode: newBarcode });
     assert.equal(scan.status, 409);
     assert.match(scan.body.error, /waiting for the Super Admin/);

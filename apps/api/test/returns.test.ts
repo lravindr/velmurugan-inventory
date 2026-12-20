@@ -22,13 +22,10 @@ const stock = async (skuId: number) => (await t.get('/stock', t.adminToken)).bod
 /** Order → truck → invoice for `qty` boxes of a fresh item; returns the invoice detail and the item. */
 async function invoiced(qty = 6) {
   const f = await t.stockedItem(20);
-  const { storeId, districtId } = await t.makeStore(2, 'SALEM');
+  const { storeId } = await t.makeStore(2, 'SALEM');
   const o = await t.placeOrder(rep.token, storeId, [{ sku_id: f.skuId, qty }]);
-  const load = (await t.post('/loads', del.token, { district_id: districtId, vehicle_no: 'tn29ab1234', driver_name: 'Murugan' })).body.id;
-  await t.post(`/loads/${load}/orders`, del.token, { order_ids: [o.orderId] });
-  await t.scanBoxes(load, del.token, f.barcode, qty);
-  const inv = (await t.post(`/loads/${load}/close`, del.token)).body.invoices[0];
-  const v = (await t.get(`/invoices/${inv.id}`, admin.token)).body;
+  const inv = (await t.deliver(rep.token, del.token, o.orderId, { [f.barcode]: qty })).invoice;
+  const v = (await t.get(`/invoices/${inv.id}`, t.adminToken)).body;
   return { f, v, line: v.lines[0] };
 }
 const ret = (invoiceId: number, scans: string[], noLabel: { invoice_line_id: number; qty: number }[] = [], token = wh.token) =>

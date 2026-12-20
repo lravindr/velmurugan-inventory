@@ -114,7 +114,7 @@ function SkuBatches({ skuId, onClose, onLedger }: { skuId: number; onClose: () =
 }
 
 const REASON_LABEL: Record<string, string> = {
-  RECEIPT: 'Received', OPENING: 'Opening stock', LOAD_OUT: 'Loaded on truck', RETURN_GOOD: 'Returned (good)',
+  RECEIPT: 'Received', OPENING: 'Opening stock', LOAD_OUT: 'Loaded and invoiced', RETURN_GOOD: 'Returned (good)',
   RETURN_INSPECTION: 'Returned (inspection)', ADJUSTMENT: 'Adjustment', WRITE_OFF: 'Written off', RESTORE: 'Restored',
 };
 

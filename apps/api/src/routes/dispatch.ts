@@ -2,21 +2,34 @@ import type pg from 'pg';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { HttpError, audit, financialYear, nextNumber, notFound, one, pool, rows, todayIst, tx } from '../db.js';
-import { requireCap } from '../auth.js';
+import { can, requireCap } from '../auth.js';
 import { lockSkus, refreshOrderStatus } from '../orders.js';
 import { moveStock } from './stock.js';
 
-/** Open quantity of a line not yet planned on any open load. */
-const PLANNABLE = `(l.qty_ordered - l.qty_invoiced - l.qty_cancelled
-  - coalesce((SELECT sum(ll.planned_qty) FROM load_line ll WHERE ll.order_line_id = l.id AND ll.load_open), 0))`;
-
-/** A Delivery Agent sees and works only on the trucks they created; the Super Admin sees all. */
+/**
+ * Delivery Notes (R3): any Delivery Agent sees the ones waiting to be picked up; once an agent has started scanning
+ * one it is theirs, and other agents no longer see it. The Super Admin sees all.
+ */
 const loadOwner = (req: FastifyRequest) => (req.user.role === 'DELIVERY_AGENT' ? req.user.id : null);
 async function ownLoad(req: FastifyRequest, loadId: number) {
   const owner = loadOwner(req);
   if (owner === null) return;
-  const load = await one(pool, 'SELECT created_by FROM load WHERE id = $1', [loadId]);
-  if (!load || load.created_by !== owner) throw notFound('Load');
+  const load = await one(pool, 'SELECT agent_id, status FROM load WHERE id = $1', [loadId]);
+  if (!load || !(load.agent_id === owner || (load.agent_id === null && load.status === 'OPEN'))) throw notFound('Delivery Note');
+}
+/** The first Delivery Agent to work on a waiting Delivery Note takes it (R3c). */
+async function takeLoad(c: pg.PoolClient, load: any, req: FastifyRequest) {
+  if (load.agent_id === null) {
+    await c.query('UPDATE load SET agent_id = $2 WHERE id = $1', [load.id, req.user.id]);
+    load.agent_id = req.user.id;
+  } else if (load.agent_id !== req.user.id && loadOwner(req) !== null) {
+    throw new HttpError(409, 'Another Delivery Agent is loading this Delivery Note');
+  }
+}
+/** The rep who took the order (or an Admin / Super Admin) may print its Delivery Note and generate its invoice. */
+async function repOwnsLoad(c: pg.PoolClient | pg.Pool, req: FastifyRequest, loadId: number) {
+  const ld = await one(c, 'SELECT o.rep_id FROM load ld JOIN sales_order o ON o.id = ld.order_id WHERE ld.id = $1', [loadId]);
+  if (!ld || (ld.rep_id !== req.user.id && !can(req, 'orders.all'))) throw notFound('Delivery Note');
 }
 
 async function lockOpenLoad(c: pg.PoolClient, loadId: number) {
@@ -77,57 +90,25 @@ export async function refuseOldLabel(c: pg.PoolClient, code: string) {
 }
 
 export async function dispatchRoutes(app: FastifyInstance) {
-  // Which districts have reserved orders waiting, to decide where trucks go today (R4a).
-  app.get('/dispatch/overview', async (req) => {
-    requireCap(req, 'dispatch.plan');
-    return rows(pool, `
-      SELECT d.id AS district_id, d.name AS district,
-             count(DISTINCT o.store_id)::int AS stores, count(DISTINCT o.id)::int AS orders,
-             sum(${PLANNABLE})::int AS boxes, sum(${PLANNABLE} * l.rate_locked)::numeric(12,2) AS value,
-             min(o.submitted_at) AS oldest,
-             (SELECT count(*) FROM load ld WHERE ld.district_id = d.id AND ld.status = 'OPEN')::int AS open_loads
-        FROM sales_order o JOIN order_line l ON l.order_id = o.id JOIN store s ON s.id = o.store_id AND s.active
-        JOIN district d ON d.id = s.district_id
-       WHERE o.status = 'SUBMITTED' AND ${PLANNABLE} > 0
-       GROUP BY d.id ORDER BY min(o.submitted_at)`);
-  });
-
   app.get('/loads', async (req) => {
     requireCap(req, 'dispatch.scan');
-    const q = z.object({ status: z.preprocess((v) => (v === '' ? undefined : v), z.enum(['OPEN', 'CLOSED', 'CANCELLED']).optional()), date: z.string().optional() }).parse(req.query);
+    const q = z.object({ status: z.preprocess((v) => (v === '' ? undefined : v), z.enum(['OPEN', 'LOADED', 'CLOSED', 'CANCELLED']).optional()), date: z.string().optional() }).parse(req.query);
     return rows(pool, `
-      SELECT ld.id, ld.load_no, ld.load_date, ld.vehicle_no, ld.driver_name, ld.status, ld.created_at, ld.closed_at,
-             d.name AS district, u.full_name AS created_by,
+      SELECT ld.id, ld.load_no, ld.load_date, ld.status, ld.created_at, ld.closed_at, ld.confirmed_at,
+             d.name AS district, u.full_name AS created_by, ag.full_name AS agent, ld.agent_id,
+             o.id AS order_id, o.order_no, st.name AS store, sa.name AS area,
              (SELECT count(DISTINCT o.store_id) FROM load_line ll JOIN order_line l ON l.id = ll.order_line_id
                JOIN sales_order o ON o.id = l.order_id WHERE ll.load_id = ld.id)::int AS stores,
              (SELECT coalesce(sum(planned_qty), 0) FROM load_line WHERE load_id = ld.id)::int AS planned,
              (SELECT coalesce(sum(sc.qty), 0) FROM load_scan sc JOIN load_line ll ON ll.id = sc.load_line_id WHERE ll.load_id = ld.id)::int AS scanned,
              (SELECT count(*) FROM invoice WHERE load_id = ld.id)::int AS invoices
         FROM load ld JOIN district d ON d.id = ld.district_id JOIN app_user u ON u.id = ld.created_by
+        LEFT JOIN app_user ag ON ag.id = ld.agent_id
+        LEFT JOIN sales_order o ON o.id = ld.order_id LEFT JOIN store st ON st.id = o.store_id LEFT JOIN area sa ON sa.id = st.area_id
        WHERE ($1::text IS NULL OR ld.status = $1) AND ($2::date IS NULL OR ld.load_date = $2)
-         AND ($3::int IS NULL OR ld.created_by = $3)
-       ORDER BY ld.id DESC LIMIT 300`, [q.status ?? null, q.date || null, loadOwner(req)]);
-  });
-
-  app.post('/loads', async (req) => {
-    requireCap(req, 'dispatch.plan');
-    const b = z.object({
-      district_id: z.number().int(),
-      vehicle_no: z.string().trim().min(1, 'vehicle number is required').transform((s) => s.toUpperCase()),
-      driver_name: z.string().trim().min(1, 'driver name is required'),
-    }).parse(req.body);
-    return tx(async (c) => {
-      const d = await one(c, 'SELECT id FROM district WHERE id = $1', [b.district_id]);
-      if (!d) throw new HttpError(400, 'District not found');
-      const today = await todayIst(c);
-      const loadNo = await nextNumber(c, 'LOAD', today);
-      const load = await one(c,
-        `INSERT INTO load (load_no, load_date, district_id, vehicle_no, driver_name, created_by)
-         VALUES ($1, $2, $3, $4, $5, $6) RETURNING id, load_no`,
-        [loadNo, today, b.district_id, b.vehicle_no, b.driver_name, req.user.id]);
-      await audit(c, req.user.id, 'CREATE', 'load', load.id, b);
-      return load;
-    });
+         AND ($3::int IS NULL OR ld.agent_id = $3 OR (ld.agent_id IS NULL AND ld.status = 'OPEN'))
+         AND (st.id IS NULL OR st.active)
+       ORDER BY (ld.status = 'OPEN' AND ld.agent_id IS NULL) DESC, ld.id DESC LIMIT 300`, [q.status ?? null, q.date || null, loadOwner(req)]);
   });
 
   app.get('/loads/:id', async (req) => {
@@ -157,9 +138,9 @@ export async function dispatchRoutes(app: FastifyInstance) {
    * scanned, and the barcodes already loaded — with any swap for a different box of the same item + MRP.
    */
   app.get('/loads/:id/delivery-note', async (req) => {
-    requireCap(req, 'dispatch.scan');
+    requireCap(req, 'dispatch.scan', 'orders.create');
     const id = Number((req.params as any).id);
-    await ownLoad(req, id);
+    if (can(req, 'dispatch.scan')) await ownLoad(req, id); else await repOwnsLoad(pool, req, id);
     const load = await one(pool, `SELECT ld.*, d.name AS district FROM load ld JOIN district d ON d.id = ld.district_id WHERE ld.id = $1`, [id]);
     if (!load) throw notFound('Load');
     const lines = await loadLines(pool, id);
@@ -183,103 +164,39 @@ export async function dispatchRoutes(app: FastifyInstance) {
     return { load, items, lines };
   });
 
-  // Orders in the load's district that still have quantity not on any open load.
-  app.get('/loads/:id/candidates', async (req) => {
-    requireCap(req, 'dispatch.plan');
-    const id = Number((req.params as any).id);
-    await ownLoad(req, id);
-    const load = await one(pool, 'SELECT district_id FROM load WHERE id = $1', [id]);
-    if (!load) throw notFound('Load');
-    return rows(pool, `
-      SELECT o.id AS order_id, o.order_no, o.submitted_at, s.id AS store_id, s.name AS store, a.name AS area,
-             u.full_name AS rep, sum(${PLANNABLE})::int AS boxes, sum(${PLANNABLE} * l.rate_locked)::numeric(12,2) AS value
-        FROM sales_order o JOIN order_line l ON l.order_id = o.id JOIN store s ON s.id = o.store_id AND s.active
-        JOIN area a ON a.id = s.area_id JOIN app_user u ON u.id = o.rep_id
-       WHERE o.status = 'SUBMITTED' AND s.district_id = $1 AND ${PLANNABLE} > 0
-       GROUP BY o.id, s.id, a.name, u.full_name
-       ORDER BY a.name, s.name, o.submitted_at`, [load.district_id]);
-  });
-
-  // Adds orders to a load: each line's whole plannable quantity is planned.
-  app.post('/loads/:id/orders', async (req) => {
-    requireCap(req, 'dispatch.plan');
-    const id = Number((req.params as any).id);
-    await ownLoad(req, id);
-    const { order_ids } = z.object({ order_ids: z.array(z.number().int()).min(1) }).parse(req.body);
-    return tx(async (c) => {
-      const load = await lockOpenLoad(c, id);
-      // Lock the lines first, then read what is left to plan (so two trucks can't both take it).
-      await c.query('SELECT id FROM order_line WHERE order_id = ANY($1) ORDER BY id FOR UPDATE', [order_ids]);
-      const lines = await rows(c, `
-        SELECT l.id, ${PLANNABLE}::int AS plannable, o.id AS order_id, o.status, s.district_id
-          FROM order_line l JOIN sales_order o ON o.id = l.order_id JOIN store s ON s.id = o.store_id AND s.active
-         WHERE o.id = ANY($1) ORDER BY l.id`, [order_ids]);
-      for (const l of lines) {
-        if (l.status !== 'SUBMITTED') throw new HttpError(400, 'Only submitted orders can be loaded');
-        if (l.district_id !== load.district_id) throw new HttpError(400, "An order's store is in a different district from this truck");
-      }
-      let added = 0;
-      for (const l of lines.filter((x) => x.plannable > 0)) {
-        await c.query('INSERT INTO load_line (load_id, order_line_id, planned_qty) VALUES ($1, $2, $3)', [id, l.id, l.plannable]);
-        added++;
-      }
-      if (added === 0) throw new HttpError(400, 'Nothing left to load on these orders');
-      await audit(c, req.user.id, 'PLAN', 'load', id, { order_ids, lines: added });
-      return { lines_added: added };
-    });
-  });
-
-  // Split / reduce a planned line (R4): the rest stays reserved for a later truck.
+  /**
+   * The Delivery Agent reduces a line or removes it (0) — e.g. not all of it could be found (R3c). What is dropped is
+   * released back to stock at once: it comes off the order. Never more than the Delivery Note lists, nor below what's scanned.
+   */
   app.put('/loads/:id/lines/:lineId', async (req) => {
-    requireCap(req, 'dispatch.plan');
+    requireCap(req, 'dispatch.scan');
     const id = Number((req.params as any).id);
     await ownLoad(req, id);
     const lineId = Number((req.params as any).lineId);
     const { planned_qty } = z.object({ planned_qty: z.number().int().min(0) }).parse(req.body);
     return tx(async (c) => {
-      await lockOpenLoad(c, id);
+      const load = await lockOpenLoad(c, id);
+      await takeLoad(c, load, req);
       await c.query(`SELECT l.id FROM order_line l JOIN load_line ll ON ll.order_line_id = l.id
                       WHERE ll.id = $1 AND ll.load_id = $2 FOR UPDATE OF l, ll`, [lineId, id]);
       const ll = await one(c, `
-        SELECT ll.id, ll.planned_qty,
-               l.qty_ordered - l.qty_invoiced - l.qty_cancelled
-                 - coalesce((SELECT sum(o.planned_qty) FROM load_line o WHERE o.order_line_id = l.id AND o.load_open AND o.id <> ll.id), 0)::int AS max_qty,
+        SELECT ll.id, ll.planned_qty, ll.order_line_id, l.sku_id, l.order_id,
                coalesce((SELECT sum(qty) FROM load_scan WHERE load_line_id = ll.id), 0)::int AS scanned
           FROM load_line ll JOIN order_line l ON l.id = ll.order_line_id WHERE ll.id = $1 AND ll.load_id = $2`, [lineId, id]);
-      if (!ll) throw notFound('Load line');
-      if (planned_qty < ll.scanned) throw new HttpError(400, `${ll.scanned} unit(s) are already scanned; remove scans first`);
-      if (planned_qty > ll.max_qty) throw new HttpError(400, `Only ${ll.max_qty} unit(s) of this order line are not on another truck`);
+      if (!ll) throw notFound('Delivery Note line');
+      if (planned_qty > ll.planned_qty) throw new HttpError(400, `The Delivery Note lists ${ll.planned_qty}; it can only be reduced`);
+      if (planned_qty < ll.scanned) throw new HttpError(400, `${ll.scanned} unit(s) are already scanned; undo those scans first`);
+      const dropped = ll.planned_qty - planned_qty;
+      if (dropped === 0) return { ok: true };
+      await lockSkus(c, [ll.sku_id]);
       if (planned_qty === 0) await c.query('DELETE FROM load_line WHERE id = $1', [lineId]);
       else await c.query('UPDATE load_line SET planned_qty = $2 WHERE id = $1', [lineId, planned_qty]);
-      await audit(c, req.user.id, 'REPLAN', 'load', id, { line: lineId, from: ll.planned_qty, to: planned_qty });
+      await c.query('UPDATE order_line SET qty_cancelled = qty_cancelled + $2 WHERE id = $1', [ll.order_line_id, dropped]);
+      await audit(c, req.user.id, 'REDUCE', 'load', id, { line: lineId, from: ll.planned_qty, to: planned_qty });
       return { ok: true };
     });
   });
 
-  // Takes a whole order off the load (only if none of it is scanned yet).
-  app.delete('/loads/:id/orders/:orderId', async (req) => {
-    requireCap(req, 'dispatch.plan');
-    const id = Number((req.params as any).id);
-    await ownLoad(req, id);
-    const orderId = Number((req.params as any).orderId);
-    return tx(async (c) => {
-      await lockOpenLoad(c, id);
-      const scanned = await one(c, `
-        SELECT count(*)::int AS n FROM load_scan sc JOIN load_line ll ON ll.id = sc.load_line_id
-          JOIN order_line l ON l.id = ll.order_line_id WHERE ll.load_id = $1 AND l.order_id = $2`, [id, orderId]);
-      if (scanned.n > 0) throw new HttpError(400, 'Some units of this order are already scanned; remove those scans first');
-      const r = await c.query(`DELETE FROM load_line ll USING order_line l WHERE ll.order_line_id = l.id AND ll.load_id = $1 AND l.order_id = $2`, [id, orderId]);
-      if (r.rowCount === 0) throw notFound('Order on this load');
-      await audit(c, req.user.id, 'UNPLAN', 'load', id, { order_id: orderId });
-      return { ok: true };
-    });
-  });
-
-  /**
-   * Scans a box label onto the truck. Refused for expired batches, items not on this load, more
-   * boxes than planned, and boxes already promised to another open load (R7, R31, R36).
-   * The boxes are given to this SKU's unfilled lines in load-sheet order.
-   */
   app.post('/loads/:id/scan', async (req) => {
     requireCap(req, 'dispatch.scan');
     const id = Number((req.params as any).id);
@@ -288,7 +205,7 @@ export async function dispatchRoutes(app: FastifyInstance) {
     // one more unit of that batch onto the truck.
     const b = z.object({ barcode: z.string().trim().min(1) }).parse(req.body);
     return tx(async (c) => {
-      await lockOpenLoad(c, id);
+      await takeLoad(c, await lockOpenLoad(c, id), req);
       await refuseOldLabel(c, b.barcode);
       const batch = await one(c, `SELECT b.id AS batch_id, b.barcode, b.sku_id, batch_is_expired(b.expiry_month) AS expired, i.name AS item, k.mrp
                                     FROM batch b JOIN sku k ON k.id = b.sku_id JOIN item i ON i.id = k.item_id
@@ -329,7 +246,7 @@ export async function dispatchRoutes(app: FastifyInstance) {
     await ownLoad(req, id);
     const scanId = Number((req.params as any).scanId);
     return tx(async (c) => {
-      await lockOpenLoad(c, id);
+      await takeLoad(c, await lockOpenLoad(c, id), req);
       const r = await c.query('DELETE FROM load_scan sc USING load_line ll WHERE sc.load_line_id = ll.id AND sc.id = $1 AND ll.load_id = $2 RETURNING sc.box_id', [scanId, id]);
       if (r.rowCount === 0) throw notFound('Scan');
       await c.query("UPDATE box SET status = 'IN_STOCK' WHERE id = $1 AND status = 'ON_TRUCK'", [r.rows[0].box_id]);   // back on the shelf
@@ -337,37 +254,51 @@ export async function dispatchRoutes(app: FastifyInstance) {
     });
   });
 
-  app.post('/loads/:id/cancel', async (req) => {
-    requireCap(req, 'dispatch.plan');
+  /**
+   * The Delivery Agent confirms the Delivery Note as loaded (R3c): every line must be scanned in full (or reduced to
+   * what was scanned). The quantities are then fixed; the rep generates the invoice. A note whose every item was
+   * removed has nothing to invoice: it is closed and the order ends (cancelled).
+   */
+  app.post('/loads/:id/confirm', async (req) => {
+    requireCap(req, 'dispatch.scan');
     const id = Number((req.params as any).id);
     await ownLoad(req, id);
     return tx(async (c) => {
-      await lockOpenLoad(c, id);
-      // Nothing has left the warehouse yet, so scans are simply discarded (boxes back on the shelf) and reservations stay.
-      await c.query(`UPDATE box SET status = 'IN_STOCK' WHERE status = 'ON_TRUCK' AND id IN
-                       (SELECT sc.box_id FROM load_scan sc JOIN load_line ll ON ll.id = sc.load_line_id WHERE ll.load_id = $1)`, [id]);
-      await c.query('DELETE FROM load_scan sc USING load_line ll WHERE sc.load_line_id = ll.id AND ll.load_id = $1', [id]);
-      await c.query('UPDATE load_line SET load_open = false WHERE load_id = $1', [id]);
-      await c.query("UPDATE load SET status = 'CANCELLED', closed_by = $2, closed_at = now() WHERE id = $1", [id, req.user.id]);
-      await audit(c, req.user.id, 'CANCEL', 'load', id);
-      return { ok: true };
+      const load = await lockOpenLoad(c, id);
+      await takeLoad(c, load, req);
+      const lines = await loadLines(c, id);
+      const unfinished = lines.filter((l) => l.scanned_qty !== l.planned_qty);
+      if (unfinished.length) {
+        throw new HttpError(400, `${unfinished.length} line(s) are not fully scanned. Scan them, or reduce them to what was loaded.`,
+          unfinished.map((l) => `${l.item} (MRP ${l.mrp}) ${l.scanned_qty} of ${l.planned_qty}`));
+      }
+      if (lines.length === 0) {
+        await c.query("UPDATE load SET status = 'CANCELLED', closed_by = $2, closed_at = now() WHERE id = $1", [id, req.user.id]);
+        if (load.order_id) await refreshOrderStatus(c, load.order_id);
+        await audit(c, req.user.id, 'CONFIRM_EMPTY', 'load', id);
+        return { status: 'CANCELLED' };
+      }
+      await c.query("UPDATE load SET status = 'LOADED', confirmed_by = $2, confirmed_at = now() WHERE id = $1", [id, req.user.id]);
+      await audit(c, req.user.id, 'CONFIRM', 'load', id);
+      return { status: 'LOADED' };
     });
   });
 
   /**
-   * Closes a load: stock leaves the warehouse, reservations are released and invoices are made
-   * (R3, R6, R17, R23, R36). Blocked until every line is fully scanned (reduce lines to split).
-   * `separate` lists stores that get one invoice per order instead of one combined invoice.
+   * The rep generates the invoice for a confirmed Delivery Note (R3d, R17): one invoice for the order, for exactly what
+   * was loaded. Stock leaves the warehouse now and the reservation ends (R6, R23, R36).
    */
-  app.post('/loads/:id/close', async (req) => {
-    requireCap(req, 'dispatch.plan');
+  app.post('/loads/:id/invoice', async (req) => {
+    requireCap(req, 'orders.create');
     const id = Number((req.params as any).id);
-    await ownLoad(req, id);
-    const { separate } = z.object({ separate: z.array(z.number().int()).default([]) }).parse(req.body ?? {});
+    await repOwnsLoad(pool, req, id);
     return tx(async (c) => {
-      const load = await lockOpenLoad(c, id);
+      const load = await one(c, 'SELECT * FROM load WHERE id = $1 FOR UPDATE', [id]);
+      if (load.status !== 'LOADED') {
+        throw new HttpError(409, load.status === 'OPEN' ? 'The Delivery Agent has not confirmed this Delivery Note yet' : `This Delivery Note is ${load.status.toLowerCase()}`);
+      }
       const lines = await loadLines(c, id);
-      if (lines.length === 0) throw new HttpError(400, 'This load is empty');
+      if (lines.length === 0) throw new HttpError(400, 'This Delivery Note is empty');
       const unfinished = lines.filter((l) => l.scanned_qty !== l.planned_qty);
       if (unfinished.length) {
         throw new HttpError(400, `${unfinished.length} line(s) are not fully scanned. Scan them, or reduce them to what was loaded.`,
@@ -385,12 +316,9 @@ export async function dispatchRoutes(app: FastifyInstance) {
           refType: 'load', refId: id, userId: req.user.id });
       }
 
-      // One invoice per store, or per order for stores listed in `separate`.
+      // One invoice per order (R17).
       const groups = new Map<string, typeof lines>();
-      for (const l of lines) {
-        const key = separate.includes(l.store_id) ? `${l.store_id}:${l.order_id}` : `${l.store_id}`;
-        groups.set(key, [...(groups.get(key) ?? []), l]);
-      }
+      for (const l of lines) groups.set(`${l.order_id}`, [...(groups.get(`${l.order_id}`) ?? []), l]);
       const today = await todayIst(c);
       const created = [];
       for (const group of groups.values()) {
@@ -425,7 +353,7 @@ export async function dispatchRoutes(app: FastifyInstance) {
       await c.query('UPDATE load_line SET load_open = false WHERE load_id = $1', [id]);
       await c.query("UPDATE load SET status = 'CLOSED', closed_by = $2, closed_at = now() WHERE id = $1", [id, req.user.id]);
       for (const orderId of new Set(lines.map((l) => l.order_id))) await refreshOrderStatus(c, orderId);
-      await audit(c, req.user.id, 'CLOSE', 'load', id, { invoices: created.map((i) => i.invoice_no) });
+      await audit(c, req.user.id, 'INVOICE', 'load', id, { invoices: created.map((i) => i.invoice_no) });
       return { invoices: created };
     });
   });
