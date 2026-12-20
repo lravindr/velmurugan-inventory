@@ -181,20 +181,13 @@ export function useItemUnits() {
   return useLoad(() => api<{ packaging: string[]; pack: string[] }>('/item-units'), []).data ?? { packaging: ['BOX'], pack: [] };
 }
 
-const OTHER = '__other';
-/** A dropdown of units with "Other…" for one that isn't listed yet. */
+/** A dropdown of units: the ones in use plus common ones (no free text, so units stay consistent). */
 function UnitSelect({ value, options, onChange, label, width }: { value: string; options: string[]; onChange: (v: string) => void; label: string; width: number }) {
   const list = value && !options.includes(value) ? [value, ...options] : options;
   return (
-    <select value={value} aria-label={label} title={label} style={{ width }}
-      onChange={(e) => {
-        if (e.target.value !== OTHER) return onChange(e.target.value);
-        const v = window.prompt(`New ${label.toLowerCase()} (for example ${options[0] ?? 'BOX'})`)?.trim().toUpperCase();
-        if (v) onChange(v);
-      }}>
+    <select value={value} aria-label={label} title={label} style={{ width }} onChange={(e) => onChange(e.target.value)}>
       {!value && <option value="">{label}…</option>}
       {list.map((u) => <option key={u} value={u}>{u}</option>)}
-      <option value={OTHER}>Other…</option>
     </select>
   );
 }
