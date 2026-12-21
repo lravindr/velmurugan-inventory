@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ApiError, api, fmtDateTime, money, num, qs, useLoad, pack, packaging, packLine } from '../api';
 import { Empty, ErrorBox, Loading, Modal, NumberInput, Section, useAction, useCan, useIsPhone } from '../components';
@@ -12,7 +12,9 @@ export function orderStage(o: any): { text: string; tag: string } {
   if (o.delivery_note_status === 'OPEN') return { text: o.delivery_agent ? `loading · ${o.delivery_agent}` : 'with Delivery Agents', tag: 'grey' };
   return { text: 'open', tag: 'warn' };
 }
-const Stage = ({ o }: { o: any }) => { const st = orderStage(o); return <span className={`tag ${st.tag}`}>{st.text}</span>; };
+/** What is on an order line now. */
+const qtyNow = (l: any) => l.qty_ordered - l.qty_cancelled;
+export const Stage = ({ o }: { o: any }) => { const st = orderStage(o); return <span className={`tag ${st.tag}`}>{st.text}</span>; };
 
 export function Orders() {
   const can = useCan();
@@ -61,13 +63,13 @@ export function Orders() {
           <div className="table-wrap">
             <table className="grid">
               <thead><tr><th>Order</th><th>Date</th><th>Store</th><th>Area</th><th>District</th><th>Rep</th>
-                <th className="n">Qty</th><th className="n">Open</th><th className="n">Value ₹</th><th>Stage</th></tr></thead>
+                <th className="n">Qty</th><th className="n">Value ₹</th><th>Stage</th></tr></thead>
               <tbody>
                 {data.map((o: any) => (
                   <tr key={o.id} className={'click' + (o.stale ? ' pending' : '')} onClick={() => setOpenId(o.id)}>
                     <td>{o.order_no}</td><td>{fmtDateTime(o.submitted_at ?? o.created_at)}</td>
                     <td>{o.store}</td><td>{o.area}</td><td>{o.district}</td><td>{o.rep}</td>
-                    <td className="n">{num(o.boxes)}</td><td className="n">{num(o.open_boxes)}</td><td className="n">{money(o.value)}</td>
+                    <td className="n">{num(o.boxes)}</td><td className="n">{money(o.value)}</td>
                     <td><Stage o={o} />
                       {o.stale && <span className="tag warn" style={{ marginLeft: 4 }}>old</span>}
                       {o.auto_reduced > 0 && <span className="tag bad" style={{ marginLeft: 4 }}>reduced</span>}</td>
@@ -85,7 +87,7 @@ export function Orders() {
   );
 }
 
-function OrderDetail({ id, onClose, onChanged, onEdit }: { id: number; onClose: () => void; onChanged: () => void; onEdit: (o: any) => void }) {
+export function OrderDetail({ id, onClose, onChanged, onEdit }: { id: number; onClose: () => void; onChanged: () => void; onEdit: (o: any) => void }) {
   const can = useCan();
   const phone = useIsPhone();
   const nav = useNavigate();
@@ -122,15 +124,13 @@ function OrderDetail({ id, onClose, onChanged, onEdit }: { id: number; onClose: 
           <p className="muted">{o.can_change ? 'Everything on this order is reserved. Generate the Delivery Note when the customer confirms; after that it can\'t be changed.'
             : o.delivery_note_status === 'OPEN' ? 'With the Delivery Agents: they load it and may reduce or remove items, then confirm it.'
             : o.delivery_note_status === 'LOADED' ? 'Loaded and confirmed. Generate the invoice for what was loaded.' : ''}</p>
+          {/* Kept simple (product owner, Dec 2026): what is on the order now, no change history. */}
           {phone ? (
             <div className="cards">
-              {o.lines.map((l: any) => (
-                <div key={l.id} className={'card' + (l.auto_reduced ? ' pending' : '')}>
-                  <div className="line"><span className="t">{l.item}</span><b>₹{money((l.qty_ordered - l.qty_cancelled) * (l.rate ?? 0))}</b></div>
-                  <div className="s">{l.manufacturer} · MRP {num(l.mrp)} · {num(l.qty_ordered)} × ₹{money(l.rate)}{!l.rate_is_locked && ' *'}</div>
-                  <div className="s">open <b>{num(l.open_qty)}</b>{l.qty_invoiced ? ` · invoiced ${num(l.qty_invoiced)}` : ''}
-                    {l.qty_cancelled ? ` · cancelled ${num(l.qty_cancelled)}` : ''}{l.on_open_load ? ` · on Delivery Note ${num(l.on_open_load)}` : ''}
-                    {l.auto_reduced > 0 && <span className="tag bad" style={{ marginLeft: 4 }}>auto-cut {num(l.auto_reduced)}</span>}</div>
+              {o.lines.filter((l: any) => qtyNow(l) > 0).map((l: any) => (
+                <div key={l.id} className="card">
+                  <div className="line"><span className="t">{l.item}</span><b>₹{money(qtyNow(l) * (l.rate ?? 0))}</b></div>
+                  <div className="s">{l.manufacturer} · {packLine(l)} · MRP {num(l.mrp)} · {num(qtyNow(l))} × ₹{money(l.rate)}</div>
                 </div>
               ))}
               <div className="line" style={{ padding: '4px 2px', fontSize: 16 }}><b>Total</b><b>₹{money(o.value)}</b></div>
@@ -138,21 +138,18 @@ function OrderDetail({ id, onClose, onChanged, onEdit }: { id: number; onClose: 
           ) : (
           <div className="table-wrap">
             <table className="grid">
-              <thead><tr><th>Company</th><th>Item</th><th className="n">MRP</th><th className="n">Ordered</th><th className="n">Invoiced</th>
-                <th className="n">Cancelled</th><th className="n">Open</th><th className="n">On Delivery Note</th><th className="n">Rate</th><th className="n">Amount</th></tr></thead>
+              <thead><tr><th>Company</th><th>Item</th><th>Packaging</th><th>Unit</th><th className="n">MRP</th><th className="n">Qty</th>
+                <th className="n">Rate</th><th className="n">Amount</th></tr></thead>
               <tbody>
-                {o.lines.map((l: any) => (
-                  <tr key={l.id} className={l.auto_reduced ? 'pending' : ''}>
-                    <td>{l.manufacturer}</td><td>{l.item}</td><td className="n">{num(l.mrp)}</td><td className="n">{num(l.qty_ordered)}</td>
-                    <td className="n">{num(l.qty_invoiced) || ''}</td>
-                    <td className="n">{l.qty_cancelled ? num(l.qty_cancelled) : ''}{l.auto_reduced > 0 && <span className="tag bad" title="Cut because stock went down" style={{ marginLeft: 4 }}>auto {num(l.auto_reduced)}</span>}</td>
-                    <td className="n"><b>{num(l.open_qty)}</b></td><td className="n">{l.on_open_load ? num(l.on_open_load) : ''}</td>
-                    <td className="n">{money(l.rate)}{!l.rate_is_locked && <span className="muted"> *</span>}</td>
-                    <td className="n">{money((l.qty_ordered - l.qty_cancelled) * (l.rate ?? 0))}</td>
+                {o.lines.filter((l: any) => qtyNow(l) > 0).map((l: any) => (
+                  <tr key={l.id}>
+                    <td>{l.manufacturer}</td><td>{l.item}</td><td>{packaging(l)}</td><td>{pack(l)}</td><td className="n">{num(l.mrp)}</td>
+                    <td className="n"><b>{num(qtyNow(l))}</b></td><td className="n">{money(l.rate)}</td>
+                    <td className="n">{money(qtyNow(l) * (l.rate ?? 0))}</td>
                   </tr>
                 ))}
               </tbody>
-              <tfoot><tr><td colSpan={9} className="n"><b>Total</b></td><td className="n"><b>₹{money(o.value)}</b></td></tr></tfoot>
+              <tfoot><tr><td colSpan={7} className="n"><b>Total</b></td><td className="n"><b>₹{money(o.value)}</b></td></tr></tfoot>
             </table>
           </div>
           )}
@@ -183,10 +180,12 @@ export function ShortLines({ error }: { error: unknown }) {
  * quantity change is sent at once and reserved (or released) straight away, so everyone sees the new availability.
  * A change that isn't available is refused and the quantity goes back to what is reserved.
  */
-function OrderEditor({ order, onClose, onSaved }: { order: any; onClose: () => void; onSaved: () => void }) {
+export function OrderEditor({ order, onClose, onSaved }: { order: any; onClose: () => void; onSaved: () => void }) {
   const phone = useIsPhone();
   const isNew = !order.id;
-  const [orderId, setOrderId] = useState<number | null>(order.id ?? null);
+  const [orderId, setOrderIdState] = useState<number | null>(order.id ?? null);
+  const orderIdRef = useRef<number | null>(order.id ?? null);
+  const setOrderId = (id: number) => { orderIdRef.current = id; setOrderIdState(id); };
   const [mfr, setMfr] = useState('');
   const [group, setGroup] = useState('');
   const [storeId, setStoreId] = useState<number | null>(order.store_id ?? null);
@@ -195,6 +194,8 @@ function OrderEditor({ order, onClose, onSaved }: { order: any; onClose: () => v
   const startQty = () => Object.fromEntries((order.lines ?? []).filter((l: any) => l.open_qty > 0).map((l: any) => [l.sku_id, String(l.open_qty)]));
   const [qty, setQty] = useState<Record<number, string>>(startQty);
   const reserved = useRef<Record<number, string>>(startQty());   // what the server holds for this order
+  const qtyRef = useRef(qty);
+  qtyRef.current = qty;
   const [savedAt, setSavedAt] = useState<string>('');
   const save = useAction();
   const stores = useLoad(() => (isNew && storeQ.length >= 2 ? api(`/stores${qs({ q: storeQ })}`) : Promise.resolve([])), [storeQ]);
@@ -213,9 +214,11 @@ function OrderEditor({ order, onClose, onSaved }: { order: any; onClose: () => v
       if (!list.some((x) => x.sku_id === l.sku_id)) list.push({ sku_id: l.sku_id, manufacturer: l.manufacturer, item: l.item, mrp: l.mrp, unit: l.unit, content: l.content, rate: l.rate, available_qty: 0 });
     }
     const term = itemQ.trim().toLowerCase();
-    // Items already chosen always stay listed; others appear only once a company is picked, then group → search narrow it.
-    return list.filter((x) => Number(qty[x.sku_id]) > 0 || (!!mfr && x.manufacturer === mfr && (!group || x.item_group === group)
-      && (!term || `${x.manufacturer} ${x.item} ${x.item_group ?? ''}`.toLowerCase().includes(term))));
+    // Every item is listed, the order's own items first; company → group → search only narrow the rest.
+    const picked = (x: any) => Number(qty[x.sku_id]) > 0;
+    return list.filter((x) => picked(x) || ((!mfr || x.manufacturer === mfr) && (!group || x.item_group === group)
+      && (!term || `${x.manufacturer} ${x.item} ${x.item_group ?? ''}`.toLowerCase().includes(term))))
+      .sort((a, b) => Number(picked(b)) - Number(picked(a)));
   }, [catalogue.data, itemQ, qty, order.lines, mfr, group]);
   const companies = useMemo(() => [...new Set<string>((catalogue.data ?? []).map((x: any) => x.manufacturer))].sort(), [catalogue.data]);
   const groups = useMemo(() => (!mfr ? [] : [...new Set<string>((catalogue.data ?? [])
@@ -228,17 +231,24 @@ function OrderEditor({ order, onClose, onSaved }: { order: any; onClose: () => v
 
   // Sends one item's new quantity at once; the server reserves or releases it (all of the order's lines are sent, the
   // server applies only what changed). Refused → back to what is reserved, with the reason shown.
-  const commit = async (skuId: number, value: string) => {
+  const pending = useRef<Promise<unknown>>(Promise.resolve());
+  const refused = useRef(false);
+  const commit = (skuId: number, value: string) => {
+    pending.current = pending.current.then(() => save1(skuId, value));   // one change at a time, in order
+    return pending.current;
+  };
+  const save1 = async (skuId: number, value: string) => {
     if ((reserved.current[skuId] ?? '') === value) { setQty((q) => ({ ...q, [skuId]: value })); return; }
     const next = { ...reserved.current, [skuId]: value };
     setQty((q) => ({ ...q, [skuId]: value }));
     const ok = await save.run(async () => {
       const body = { lines: Object.entries(next).map(([sku, q]) => ({ sku_id: Number(sku), qty: Number(q) || 0 })) };
-      let id = orderId;
+      let id = orderIdRef.current;
       if (!id) { id = (await api<any>('/orders', { body: { store_id: storeId, ...body } })).id as number; setOrderId(id); }
       else await api(`/orders/${id}/lines`, { method: 'PUT', body });
       return true;
     });
+    refused.current = !ok;
     if (ok) { reserved.current = next; setSavedAt(new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })); }
     else setQty((q) => ({ ...q, [skuId]: reserved.current[skuId] ?? '' }));
     catalogue.reload();
@@ -250,14 +260,22 @@ function OrderEditor({ order, onClose, onSaved }: { order: any; onClose: () => v
     onBlur: () => commit(skuId, qty[skuId] ?? ''),
     onKeyDown: (e: any) => { if (e.key === 'Enter') commit(skuId, qty[skuId] ?? ''); },
   });
-  useEffect(() => () => { if (orderId) onSaved(); }, []);   // eslint-disable-line react-hooks/exhaustive-deps
+  // Closing refreshes the list when this screen created or changed an order (changes are already saved).
+  // Done right after typing: the change is sent as the box is left, so wait for it before closing.
+  const finish = async () => {
+    // Anything typed but not yet sent (e.g. Done clicked straight from the box) is saved first.
+    for (const [sku, q] of Object.entries(qtyRef.current)) if ((reserved.current[Number(sku)] ?? '') !== (q ?? '')) commit(Number(sku), q ?? '');
+    await pending.current;
+    if (refused.current) return;   // a refused change stays on screen with its reason
+    return orderIdRef.current ? onSaved() : onClose();
+  };
 
   return (
-    <Modal wide title={isNew && !orderId ? 'New order' : `${isNew ? 'New order' : order.order_no} · ${store?.store ?? store?.name ?? order.store}`} onClose={onClose}
+    <Modal wide title={isNew && !orderId ? 'New order' : `${isNew ? 'New order' : order.order_no} · ${store?.store ?? store?.name ?? order.store}`} onClose={finish}
       actions={<>
         <span style={{ marginRight: 'auto' }}>{num(chosen.length)} items · {num(chosen.reduce((s, l) => s + l.qty, 0))} units · <b>₹{money(total)}</b>
           {save.busy ? <span className="muted"> · reserving…</span> : savedAt && <span className="muted"> · all reserved ({savedAt})</span>}</span>
-        <button onClick={onClose}>Done</button>
+        <button onClick={finish}>Done</button>
       </>}>
       <ShortLines error={save.error} />
       {isNew && !storeId && (
@@ -291,24 +309,21 @@ function OrderEditor({ order, onClose, onSaved }: { order: any; onClose: () => v
           <p className="muted" style={{ marginTop: 0 }}>Each quantity is reserved as soon as you enter it (leave the box or press Enter); 0 removes the item.</p>
           <div className="toolbar">
             <select value={mfr} onChange={(e) => { setMfr(e.target.value); setGroup(''); setItemQ(''); }}>
-              <option value="">Choose company…</option>
+              <option value="">All companies</option>
               {companies.map((m) => <option key={m} value={m}>{m}</option>)}
             </select>
             {groups.length > 0 && <select value={group} onChange={(e) => setGroup(e.target.value)}>
               <option value="">All groups</option>
               {groups.map((g) => <option key={g} value={g}>{g}</option>)}
             </select>}
-            {mfr && <input placeholder={`Search ${mfr} items`} value={itemQ} onChange={(e) => setItemQ(e.target.value)} style={{ width: phone ? undefined : 320 }} />}
+            <input placeholder={mfr ? `Search ${mfr} items` : 'Search items'} value={itemQ} onChange={(e) => setItemQ(e.target.value)} style={{ width: phone ? undefined : 320 }} />
           </div>
-          {!mfr && catalogue.data && catalogue.data.length > 0 && (
-            <p className="muted">{chosen.length > 0 ? 'Your chosen items are below. ' : ''}Choose a company to see its items.</p>
-          )}
           <Loading loading={catalogue.loading && !catalogue.data} error={catalogue.error} />
-          {catalogue.data && items.length === 0 && (mfr || catalogue.data.length === 0) && (
+          {catalogue.data && items.length === 0 && (
             <div className="error">
               {catalogue.data.length === 0
                 ? 'No items can be ordered yet: only items with rates set and stock available are listed. Stock appears here once a receipt is approved.'
-                : itemQ ? `No ${mfr} items match "${itemQ}".` : `${mfr} has nothing in stock to order.`}
+                : itemQ ? `No ${mfr ? mfr + ' ' : ''}items match "${itemQ}".` : `${mfr} has nothing in stock to order.`}
             </div>
           )}
           {items.length === 0 ? null : phone ? (

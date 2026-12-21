@@ -24,10 +24,10 @@ signs in with username + password (SMS OTP dropped).
   Receiving Agent, Delivery Agent. **Every receipt** is entered with cost by the Receiving
   Agent and approved by a Super Admin, who can set rates while approving (rule 11b); new
   items and manufacturers are added on Receive. **Item groups** are set and changed by
-  Admins, many at once (rule 11d). **Price approvals**: Admins propose
-  R1/R2/R3, a Super Admin approves (rule 11a). The **Delivery Agent** plans the truck by district and stores,
-  loads it from the **Delivery Note** (oldest barcodes first, swaps recorded) and closes it
-  into invoices (rules 4a, 7, 36a). **Returns** are handled end to end by the Receiving Agent
+  Admins, many at once (rule 11d). Only the Super Admin
+  sets R1/R2/R3, only when approving a receipt (Approvals); there is no Rate Update screen and no price proposals (rule 11a). The **Sales Rep** generates each order's
+  **Delivery Note**; any **Delivery Agent** picks it up, loads it by barcode and confirms it, and the
+  rep generates the invoice (rules 4a, 7, 36a). **Returns** are handled end to end by the Receiving Agent
   (rule 16). **Commission report** for the Super Admin (rule 38a). Store *place* removed;
   near-expiry list with write-off on the Super Admin's dashboard.
 - **Milestone 3 — Android app & go-live:** the native Android app (already started, below),
@@ -53,7 +53,7 @@ Other commands:
 | Command | What it does |
 |---|---|
 | `npm run typecheck` | Type-checks API and web |
-| `npm test` | API integration tests (164 tests, ~6 s). Each test file gets a fresh `vinv_test` database; your `vinv` data is never touched |
+| `npm test` | API integration tests (154 tests, ~6 s). Each test file gets a fresh `vinv_test` database; your `vinv` data is never touched |
 | `npm run db:reset` | **Deletes all data**, recreates the schema and the superadmin user |
 
 `DATABASE_URL` (default `postgres:///vinv`) and `PORT` (default `3001`) configure the API.

@@ -45,59 +45,46 @@ function Letterhead({ s, title, right }: { s: any; title: string; right: ReactNo
 
 /**
  * Delivery Note (R36a): one order, handed by the rep to the Delivery Agent. Per item + MRP, the barcodes to scan (oldest first) — or, once loaded,
- * the barcodes actually loaded with any swaps — then the boxes for each store.
+ * the barcodes actually loaded with any swaps.
  */
 export function DeliveryNote() {
-  const can = useCan();
   const { id } = useParams();
   const { data, loading, error } = useLoad(() => api(`/loads/${id}/delivery-note`), [id]);
   const { data: s } = useLoad(() => api('/settings'), []);
   if (!data || !s) return <Loading loading={loading} error={error} />;
   const { load, items, lines } = data;
-  const stores = new Map<number, any[]>();
-  for (const l of lines) stores.set(l.store_id, [...(stores.get(l.store_id) ?? []), l]);
   const swaps = items.reduce((t: number, x: any) => t + x.loaded.filter((b: any) => b.swapped_from).length, 0);
   return (
     <>
-      <div className="no-print toolbar"><Link className="btn" to={can('dispatch.scan') ? `/loads/${id}` : '/orders'}>Back</Link><button onClick={() => window.print()}>Print</button></div>
+      <div className="no-print toolbar"><Link className="btn" to="/orders">Back</Link><button onClick={() => window.print()}>Print</button></div>
       <div className="print-page">
         <Letterhead s={s} title="DELIVERY NOTE" right={<>
           <div><b>{load.load_no}</b></div><div>{fmtDate(load.load_date)} · {load.district}</div>
           {lines[0] && <div><b>{lines[0].store}</b> · {lines[0].area} · order {lines[0].order_no}</div>}</>} />
         <h3 style={{ margin: '8px 0 4px' }}>Barcodes to load</h3>
         <table className="print-table">
-          <thead><tr><th>Item</th><th>Packaging</th><th>Unit</th><th className="n">MRP</th><th className="n">Qty</th><th>Barcodes (qty · expiry)</th></tr></thead>
+          <thead><tr><th>Item</th><th>Packaging</th><th>Unit</th><th className="n">MRP</th><th className="n">Qty</th><th>Barcode</th></tr></thead>
           <tbody>
             {items.map((x: any) => (
               <tr key={x.sku_id}>
                 <td>{x.manufacturer} · {x.item}</td><td>{packaging(x)}</td><td>{pack(x)}</td><td className="n">{num(x.mrp)}</td>
                 <td className="n"><b>{num(x.planned)}</b>{x.scanned > 0 && x.scanned < x.planned && <div className="muted">{num(x.scanned)} loaded</div>}</td>
                 <td>
-                  {x.loaded.map((b: any) => <div key={`l${b.barcode}${b.swapped_from}`}>✓ <b>{b.barcode}</b> × {num(b.qty)} · {b.expiry}
+                  {/* One barcode: just the code. Split across barcodes: each code with how many of the qty it covers. */}
+                  {(() => { const split = x.loaded.length + x.to_load.length > 1; return <>
+                  {x.loaded.map((b: any) => <div key={`l${b.barcode}${b.swapped_from}`}>✓ <b>{b.barcode}</b>{split && <> × {num(b.qty)}</>}
                     {b.swapped_from && <> · <i>swap for {b.swapped_from}</i></>}</div>)}
-                  {x.to_load.map((b: any) => <div key={`t${b.barcode}`}>☐ <b>{b.barcode}</b> × {num(b.qty)} · {b.expiry}</div>)}
+                  {x.to_load.map((b: any) => <div key={`t${b.barcode}`}><b>{b.barcode}</b>{split && <> × {num(b.qty)}</>}</div>)}
+                  </>; })()}
                   {load.status === 'OPEN' && x.planned > x.scanned && x.to_load.reduce((t: number, b: any) => t + b.qty, 0) < x.planned - x.scanned &&
                     <div className="muted">Not enough free stock for the rest</div>}
                 </td>
               </tr>
             ))}
           </tbody>
-          <tfoot><tr><td colSpan={3} className="n"><b>Total qty</b></td><td className="n"><b>{num(items.reduce((t: number, x: any) => t + x.planned, 0))}</b></td>
+          <tfoot><tr><td colSpan={4} className="n"><b>Total qty</b></td><td className="n"><b>{num(items.reduce((t: number, x: any) => t + x.planned, 0))}</b></td>
             <td>{swaps > 0 && `${num(swaps)} swap(s) for a unit of the same item + MRP`}</td></tr></tfoot>
         </table>
-        <h3 style={{ margin: '14px 0 4px' }}>Items</h3>
-        <table className="print-table">
-          <thead><tr><th>#</th><th>Item</th><th>Packaging</th><th>Unit</th><th className="n">MRP</th><th className="n">Qty</th><th className="n">Loaded</th></tr></thead>
-          <tbody>
-            {[...stores.values()].map((ls, i) => [
-              ...ls.map((l, n) => (
-                <tr key={l.id}><td>{n + 1}</td><td>{l.manufacturer} · {l.item}</td><td>{packaging(l)}</td><td>{pack(l)}</td><td className="n">{num(l.mrp)}</td>
-                  <td className="n"><b>{num(l.planned_qty)}</b></td><td className="n">{load.status === 'OPEN' && l.scanned_qty === 0 ? '☐' : num(l.scanned_qty)}</td></tr>
-              )),
-            ])}
-          </tbody>
-        </table>
-        <div className="sign"><span>Loaded by</span><span>Checked by</span></div>
       </div>
     </>
   );
@@ -151,7 +138,7 @@ export function InvoicePrint() {
             ))}
           </tbody>
           <tfoot>
-            <tr><td colSpan={5} className="n"><b>Total</b></td><td className="n"><b>{num(boxes)}</b></td><td /><td className="n"><b>₹{money(v.total)}</b></td></tr>
+            <tr><td colSpan={6} className="n"><b>Total</b></td><td className="n"><b>{num(boxes)}</b></td><td /><td className="n"><b>₹{money(v.total)}</b></td></tr>
           </tfoot>
         </table>
         <p><b>{rupeesInWords(v.total)}</b></p>
@@ -196,7 +183,7 @@ export function CreditNotePrint() {
             ))}
           </tbody>
           <tfoot>
-            <tr><td colSpan={5} className="n"><b>Total</b></td><td className="n"><b>{num(lines.reduce((t: number, l: any) => t + l.received_qty, 0))}</b></td>
+            <tr><td colSpan={6} className="n"><b>Total</b></td><td className="n"><b>{num(lines.reduce((t: number, l: any) => t + l.received_qty, 0))}</b></td>
               <td /><td className="n"><b>₹{money(cn.total)}</b></td></tr>
           </tfoot>
         </table>

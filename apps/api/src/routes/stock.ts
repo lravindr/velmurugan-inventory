@@ -39,10 +39,12 @@ export async function stockRoutes(app: FastifyInstance) {
       item_group: z.string().trim().optional(),
       q: z.string().trim().optional(),
       in_stock: queryFlag.optional(),
+      ungrouped: queryFlag.optional(),
     }).parse(req.query);
     return rows(pool, `
-      SELECT s.id AS sku_id, s.mrp, s.r1 IS NOT NULL AS rated, i.id AS item_id, i.name AS item, i.unit,
-             i.content, i.item_group, i.min_stock, m.name AS manufacturer,
+      SELECT s.id AS sku_id, s.mrp, s.r1 IS NOT NULL AS rated,
+             CASE WHEN $7 THEN s.r1 END AS r1, CASE WHEN $7 THEN s.r2 END AS r2, CASE WHEN $7 THEN s.r3 END AS r3, i.id AS item_id, i.name AS item, i.unit,
+             i.content, i.item_group, i.min_stock, i.active, i.manufacturer_id, m.name AS manufacturer, m.active AS manufacturer_active,
              st.physical_qty, st.reserved_qty, st.physical_qty - st.reserved_qty AS available_qty,
              st.expired_qty, st.inspection_qty, st.pending_qty,
              (i.min_stock IS NOT NULL AND st.physical_qty - st.reserved_qty < i.min_stock) AS low_stock
@@ -52,10 +54,13 @@ export async function stockRoutes(app: FastifyInstance) {
          AND ($2::text IS NULL OR i.name ILIKE '%' || $2 || '%' OR i.item_group ILIKE '%' || $2 || '%')
          AND ($3::boolean IS NOT TRUE OR st.physical_qty + st.expired_qty + st.inspection_qty + st.pending_qty > 0)
          AND ($4::text IS NULL OR i.item_group = $4)
+         AND ($6::boolean IS NOT TRUE OR i.item_group IS NULL OR i.item_group = '')
          -- A Sales Rep sees only what can be ordered now: free boxes of rated, active items.
          AND (NOT $5 OR (st.physical_qty - st.reserved_qty > 0 AND s.r1 IS NOT NULL AND i.active AND m.active))
        ORDER BY m.name, i.name, s.mrp
-       LIMIT 5000`, [q.manufacturer_id ?? null, q.q || null, q.in_stock ?? null, q.item_group || null, req.user.role === 'SALES_REP']);
+       LIMIT 5000`, [q.manufacturer_id ?? null, q.q || null, q.in_stock ?? null, q.item_group || null, req.user.role === 'SALES_REP', q.ungrouped ?? null,
+           // R1/R2/R3: the Admin and Super Admin, and the Sales Rep, who quotes them to stores (MRP is the shop's selling price).
+           can(req, 'rates.view') || req.user.role === 'SALES_REP']);
   });
 
   app.get('/stock/skus/:id', async (req) => {

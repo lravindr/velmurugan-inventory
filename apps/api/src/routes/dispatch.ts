@@ -191,7 +191,10 @@ export async function dispatchRoutes(app: FastifyInstance) {
       await lockSkus(c, [ll.sku_id]);
       if (planned_qty === 0) await c.query('DELETE FROM load_line WHERE id = $1', [lineId]);
       else await c.query('UPDATE load_line SET planned_qty = $2 WHERE id = $1', [lineId, planned_qty]);
-      await c.query('UPDATE order_line SET qty_cancelled = qty_cancelled + $2 WHERE id = $1', [ll.order_line_id, dropped]);
+      // The order's quantity simply goes down (no history kept); an item reduced to nothing leaves the order.
+      const ol = await one(c, 'SELECT qty_ordered, qty_invoiced, qty_cancelled FROM order_line WHERE id = $1', [ll.order_line_id]);
+      if (ol.qty_ordered === dropped && ol.qty_invoiced + ol.qty_cancelled === 0) await c.query('DELETE FROM order_line WHERE id = $1', [ll.order_line_id]);
+      else await c.query('UPDATE order_line SET qty_ordered = qty_ordered - $2 WHERE id = $1', [ll.order_line_id, dropped]);
       await audit(c, req.user.id, 'REDUCE', 'load', id, { line: lineId, from: ll.planned_qty, to: planned_qty });
       return { ok: true };
     });

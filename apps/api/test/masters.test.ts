@@ -184,49 +184,45 @@ describe('districts, areas and stores', () => {
   });
 });
 
-describe('items and rates (R1 ≥ R2 ≥ R3)', () => {
+describe('items and rates (R1 ≥ R2 ≥ R3), set only on Approvals', () => {
   let skuId: number;
+  let requestId: number;
+  const approve = (rates: any) => t.post(`/receipt-requests/${requestId}/approve`, t.adminToken, { lines: [{ index: 0, rates }] });
 
   before(async () => {
     const { manufacturerId, itemId } = await t.makeItem();
     const r = await t.receive(t.adminToken, manufacturerId, [{ item_id: itemId, mrp: 175, expiry: month(10), qty: 5 }]);
     skuId = r.body.batches[0].sku_id;
+    requestId = r.body.request_id;
   });
 
-  it('a newly received MRP has no rates and shows as pending', async () => {
-    const pending = await t.get('/rates?pending=true', t.adminToken);
-    assert.ok(pending.body.some((s: any) => s.id === skuId && s.r1 === null));
-    const stock = await t.get('/stock', t.adminToken);
-    assert.equal(stock.body.find((s: any) => s.sku_id === skuId).rated, false);
+  it('a newly received MRP has no rates until its receipt is approved', async () => {
+    const row = (await t.get('/stock', t.adminToken)).body.find((s: any) => s.sku_id === skuId);
+    assert.deepEqual([row.rated, row.r1], [false, null]);
   });
 
   it('rejects rates out of order with a clear message', async () => {
-    const r = await t.put(`/skus/${skuId}/rates`, t.adminToken, { r1: 1300, r2: 1310, r3: 1200 });
+    const r = await approve({ r1: 1300, r2: 1310, r3: 1200 });
     assert.equal(r.status, 400);
-    assert.equal(r.body.error, 'R1 (1300) must be at least R2 (1310)');
-    const r2 = await t.put(`/skus/${skuId}/rates`, t.adminToken, { r1: 1300, r2: 1200, r3: 1250 });
-    assert.equal(r2.body.error, 'R2 (1200) must be at least R3 (1250)');
-  });
-
-  it('accepts equal rates and records who set them', async () => {
-    assert.equal((await t.put(`/skus/${skuId}/rates`, t.adminToken, { r1: 1157, r2: 1134, r3: 1134 })).status, 200);
-    const [s] = await t.sql('SELECT r1, r2, r3, rates_set_by IS NOT NULL AS by FROM sku WHERE id = $1', [skuId]);
-    assert.deepEqual(s, { r1: 1157, r2: 1134, r3: 1134, by: true });
-    const pending = await t.get('/rates?pending=true', t.adminToken);
-    assert.ok(!pending.body.some((x: any) => x.id === skuId));
-  });
-
-  it('logs the before and after rates', async () => {
-    const [a] = await t.sql("SELECT details FROM audit_log WHERE action = 'SET_RATES' AND entity_id = $1 ORDER BY id DESC LIMIT 1", [String(skuId)]);
-    assert.deepEqual(a.details.after, { r1: 1157, r2: 1134, r3: 1134 });
-    assert.deepEqual(a.details.before, { r1: null, r2: null, r3: null });
+    assert.equal(r.body.error, 'Line 1: R1 (1300) must be at least R2 (1310)');
+    assert.equal((await approve({ r1: 1300, r2: 1200, r3: 1250 })).body.error, 'Line 1: R2 (1200) must be at least R3 (1250)');
   });
 
   it('only accepts numbers with at most 2 decimals', async () => {
     for (const bad of [{ r1: '1200', r2: 1100, r3: 1000 }, { r1: 1200.555, r2: 1100, r3: 1000 }, { r1: -1, r2: -2, r3: -3 }, { r1: 0, r2: 0, r3: 0 }, { r1: 1200, r2: 1100 }]) {
-      assert.equal((await t.put(`/skus/${skuId}/rates`, t.adminToken, bad)).status, 400, JSON.stringify(bad));
+      assert.equal((await approve(bad)).status, 400, JSON.stringify(bad));
     }
-    assert.equal((await t.put(`/skus/${skuId}/rates`, t.adminToken, { r1: 1200.5, r2: 1100.25, r3: 1000 })).status, 200);
+  });
+
+  it('accepts equal rates, records who set them, shows them on Inventory and logs before and after', async () => {
+    assert.equal((await approve({ r1: 1157, r2: 1134, r3: 1134 })).status, 200);
+    const [s] = await t.sql('SELECT r1, r2, r3, rates_set_by IS NOT NULL AS by FROM sku WHERE id = $1', [skuId]);
+    assert.deepEqual(s, { r1: 1157, r2: 1134, r3: 1134, by: true });
+    const row = (await t.get('/stock', t.adminToken)).body.find((x: any) => x.sku_id === skuId);
+    assert.deepEqual([row.rated, Number(row.r1), Number(row.r2), Number(row.r3)], [true, 1157, 1134, 1134]);
+    const [a] = await t.sql("SELECT details FROM audit_log WHERE action = 'SET_RATES' AND entity_id = $1 ORDER BY id DESC LIMIT 1", [String(skuId)]);
+    assert.deepEqual(a.details.after, { r1: 1157, r2: 1134, r3: 1134 });
+    assert.deepEqual(a.details.before, { r1: null, r2: null, r3: null });
   });
 
   it('the database itself refuses out-of-order rates', async () => {
@@ -253,9 +249,9 @@ describe('items and rates (R1 ≥ R2 ≥ R3)', () => {
     const groups = await t.get(`/item-groups?manufacturer_id=${manufacturerId}`, t.adminToken);
     assert.deepEqual(groups.body.map((g: any) => [g.name, g.item_count]), [['Double Egg', 2], ['King Toy', 1], ['Test group', 1]]);
 
-    const rates = await t.get(`/rates?manufacturer_id=${manufacturerId}&item_group=Double%20Egg`, t.adminToken);
-    assert.deepEqual(rates.body.map((s: any) => `${s.item}@${s.mrp}`), ['10double egg@300', '10double egg@450', '5 double egg@300']);
-    assert.ok(rates.body.every((s: any) => s.item_group === 'Double Egg'));
+    const inv = await t.get(`/stock?manufacturer_id=${manufacturerId}&item_group=Double%20Egg`, t.adminToken);
+    assert.deepEqual(inv.body.map((s: any) => `${s.item}@${Number(s.mrp)}`), ['10double egg@300', '10double egg@450', '5 double egg@300']);
+    assert.ok(inv.body.every((s: any) => s.item_group === 'Double Egg'));
 
     const items = await t.get(`/items?manufacturer_id=${manufacturerId}&q=double%20egg`, t.adminToken);
     assert.equal(items.body.length, 2);
@@ -287,6 +283,11 @@ describe('items and rates (R1 ≥ R2 ≥ R3)', () => {
     const all = (await t.get(`/items?manufacturer_id=${manufacturerId}&ungrouped=false`, admin.token)).body.map((i: any) => i.id);
     assert.ok(all.includes(itemId) && all.includes(other), '"false" means false');
     assert.equal((await t.get('/items?ungrouped=maybe', admin.token)).status, 400);
+    // The Inventory page (one tab for stock and products) filters the same way and carries what Edit needs.
+    await t.receive(t.adminToken, manufacturerId, [{ item_id: itemId, mrp: 40, expiry: month(10), qty: 1 }, { item_id: other, mrp: 40, expiry: month(10), qty: 1 }]);
+    const inv = (await t.get(`/stock?manufacturer_id=${manufacturerId}&ungrouped=true`, admin.token)).body;
+    assert.deepEqual([...new Set(inv.map((s: any) => s.item_id))], [itemId], 'only the ungrouped item');
+    assert.ok('min_stock' in inv[0] && inv[0].active === true && inv[0].manufacturer_id === manufacturerId);
     for (const kind of ['RECEIVING', 'DELIVERY', 'REP'] as const) {
       assert.equal((await set((await t.makeUser(kind)).token, [itemId], 'Nope')).status, 403, kind);
     }
@@ -306,83 +307,18 @@ describe('items and rates (R1 ≥ R2 ≥ R3)', () => {
   });
 });
 
-describe('price approvals (Admin proposes, Super Admin approves)', () => {
-  let skuId: number;
-  let salesAdmin: { id: number; token: string };
-  const pending = async () => (await t.get('/rate-requests', t.adminToken)).body.filter((r: any) => r.sku_id === skuId);
-  const rates = async () => (await t.sql('SELECT r1, r2, r3 FROM sku WHERE id = $1', [skuId]))[0];
-
-  before(async () => {
-    salesAdmin = await t.makeUser('ADMIN');
-    const { manufacturerId, itemId } = await t.makeItem();
-    const r = await t.receive(t.adminToken, manufacturerId, [{ item_id: itemId, mrp: 300, expiry: month(10), qty: 3 }]);
-    skuId = r.body.batches[0].sku_id;
-  });
-
-  it('an Admin cannot set rates directly, only propose; nothing changes until approved', async () => {
-    assert.equal((await t.put(`/skus/${skuId}/rates`, salesAdmin.token, { r1: 2472, r2: 2400, r3: 2400 })).status, 403);
-    const r = await t.post(`/skus/${skuId}/rate-requests`, salesAdmin.token, { r1: 2472, r2: 2400, r3: 2400 });
-    assert.equal(r.status, 200, JSON.stringify(r.body));
-    assert.deepEqual(await rates(), { r1: null, r2: null, r3: null }, 'new MRP stays unrated (not orderable) until approved');
-    const [p] = await pending();
-    assert.deepEqual([p.r1, p.r2, p.r3, p.old_r1, p.requested_by_id], [2472, 2400, 2400, null, salesAdmin.id]);
-    const row = (await t.get('/rates?pending=true', salesAdmin.token)).body.find((s: any) => s.id === skuId);
-    assert.deepEqual([row.req_r1, row.req_r2, row.req_r3], [2472, 2400, 2400], 'Rate Update shows the pending proposal');
-    assert.equal((await t.get('/alerts', t.adminToken)).body.rate_requests_pending >= 1, true);
-  });
-
-  it('checks R1 ≥ R2 ≥ R3 on proposals too', async () => {
-    const r = await t.post(`/skus/${skuId}/rate-requests`, salesAdmin.token, { r1: 2400, r2: 2472, r3: 2400 });
-    assert.equal(r.status, 400);
-    assert.equal(r.body.error, 'R1 (2400) must be at least R2 (2472)');
-  });
-
-  it('a new proposal replaces the pending one', async () => {
-    assert.equal((await t.post(`/skus/${skuId}/rate-requests`, salesAdmin.token, { r1: 2500, r2: 2450, r3: 2400 })).status, 200);
-    const p = await pending();
-    assert.equal(p.length, 1);
-    assert.equal(p[0].r1, 2500);
-  });
-
-  it('only a Super Admin can approve; approving applies the rates and logs who did what', async () => {
-    const [p] = await pending();
-    assert.equal((await t.post(`/rate-requests/${p.id}/approve`, salesAdmin.token, {})).status, 403);
-    assert.equal((await t.post(`/rate-requests/${p.id}/approve`, t.adminToken, {})).status, 200);
-    assert.deepEqual(await rates(), { r1: 2500, r2: 2450, r3: 2400 });
-    assert.equal((await pending()).length, 0);
-    assert.equal((await t.post(`/rate-requests/${p.id}/approve`, t.adminToken, {})).status, 409, 'cannot approve twice');
-    const log = await t.sql("SELECT action FROM audit_log WHERE (entity = 'sku' AND entity_id = $1) OR (entity = 'rate_request' AND entity_id = $2) ORDER BY id",
-      [String(skuId), String(p.id)]);
-    assert.deepEqual(log.map((a: any) => a.action).slice(-3), ['PROPOSE_RATES', 'SET_RATES', 'APPROVE_RATES']);
-  });
-
-  it('a rejection needs a reason, changes nothing and is shown to the proposer', async () => {
-    const id = (await t.post(`/skus/${skuId}/rate-requests`, salesAdmin.token, { r1: 9000, r2: 9000, r3: 9000 })).body.id;
-    assert.equal((await t.post(`/rate-requests/${id}/reject`, t.adminToken, { reason: '' })).status, 400);
-    assert.equal((await t.post(`/rate-requests/${id}/reject`, t.adminToken, { reason: 'Too high' })).status, 200);
-    assert.deepEqual(await rates(), { r1: 2500, r2: 2450, r3: 2400 });
-    const decided = (await t.get('/rate-requests?status=DECIDED', salesAdmin.token)).body.find((r: any) => r.id === id);
-    assert.deepEqual([decided.status, decided.reject_reason], ['REJECTED', 'Too high']);
-  });
-
-  it('only the proposer can withdraw, and proposing the current rates is refused', async () => {
-    assert.equal((await t.post(`/skus/${skuId}/rate-requests`, salesAdmin.token, { r1: 2500, r2: 2450, r3: 2400 })).status, 400);
-    const id = (await t.post(`/skus/${skuId}/rate-requests`, salesAdmin.token, { r1: 2600, r2: 2500, r3: 2400 })).body.id;
-    const other = await t.makeUser('ADMIN');
-    assert.equal((await t.post(`/rate-requests/${id}/withdraw`, other.token, {})).status, 403);
-    assert.equal((await t.post(`/rate-requests/${id}/withdraw`, salesAdmin.token, {})).status, 200);
-    assert.equal((await pending()).length, 0);
-  });
-
-  it("a Super Admin's own edit applies directly", async () => {
-    assert.equal((await t.put(`/skus/${skuId}/rates`, t.adminToken, { r1: 2700, r2: 2600, r3: 2600 })).status, 200);
-    assert.deepEqual(await rates(), { r1: 2700, r2: 2600, r3: 2600 });
-  });
-
-  it('warehouse staff and reps cannot see or propose rates', async () => {
-    const wh = await t.makeUser('RECEIVING');
-    assert.equal((await t.get('/rate-requests', wh.token)).status, 403);
-    assert.equal((await t.post(`/skus/${skuId}/rate-requests`, wh.token, { r1: 1, r2: 1, r3: 1 })).status, 403);
+describe('rates (only the Super Admin sets them, on Approvals, R11a)', () => {
+  it('the Admin and the Sales Rep (who quotes them) see R1/R2/R3 on Inventory but cannot set them; the agents have no Inventory', async () => {
+    const f = await t.stockedItem(3);
+    const admin = await t.makeUser('ADMIN');
+    const row = (await t.get('/stock', admin.token)).body.find((s: any) => s.sku_id === f.skuId);
+    assert.deepEqual([Number(row.r1), Number(row.r2), Number(row.r3)], [2000, 1950, 1900]);
+    const rep = await t.makeUser('REP');
+    const repRow = (await t.get('/stock', rep.token)).body.find((s: any) => s.sku_id === f.skuId);
+    assert.deepEqual([Number(repRow.r1), Number(repRow.r2), Number(repRow.r3)], [2000, 1950, 1900]);
+    assert.equal((await t.get('/stock', (await t.makeUser('RECEIVING')).token)).status, 403);
+    assert.equal((await t.put(`/skus/${f.skuId}/rates`, admin.token, { r1: 1, r2: 1, r3: 1 })).status, 404, 'no Rate Update');
+    assert.equal((await t.post(`/skus/${f.skuId}/rate-requests`, admin.token, { r1: 1, r2: 1, r3: 1 })).status, 404, 'no proposals');
   });
 });
 

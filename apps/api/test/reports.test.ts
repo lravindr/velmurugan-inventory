@@ -26,7 +26,7 @@ before(async () => {
   const inv = (await t.deliver(rep2.token, del.token, o.orderId, { [f.barcode]: 6 })).invoice;
   invoiceNo = inv.invoice_no;
   const v = (await t.get(`/invoices/${inv.id}`, t.adminToken)).body;
-  await t.post('/returns', wh.token, { invoice_id: v.id, scans: [f.barcode, f.barcode] });
+  assert.equal((await t.post('/returns', wh.token, { invoice_id: v.id, lines: [{ invoice_line_id: v.lines[0].id, qty: 2 }] })).status, 200);
 });
 after(async () => { await t.close(); });
 

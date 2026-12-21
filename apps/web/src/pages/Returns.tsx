@@ -1,11 +1,11 @@
-import { useRef, useState, type FormEvent } from 'react';
+import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { api, fmtDate, fmtDateTime, money, num, qs, useLoad } from '../api';
 import { Empty, ErrorBox, Loading, Modal, NumberInput, Section, useAction, useCan } from '../components';
 
 /**
- * Returns (R16, R24): returned goods are always bad. The Receiving Agent opens the store's invoice, scans each returned
- * unit and confirms: the units are written off and a numbered return invoice is created, paid to the store in cash.
+ * Returns (R16, R24): returned goods are always bad and never scanned. The Receiving Agent opens the store's invoice, types
+ * how many units of each item came back and confirms: a numbered return invoice is created, paid to the store in cash.
  */
 export function Returns() {
   const can = useCan();
@@ -16,7 +16,7 @@ export function Returns() {
         <Section title="Take a return">
           <div className="toolbar">
             <button onClick={() => setFinding(true)}>+ New return</button>
-            <span className="muted">Find the store's invoice and scan each returned unit. Confirming writes them off and gives you the
+            <span className="muted">Find the store's invoice and enter how many units came back. Confirming writes them off and gives you the
               Return invoice: print it and hand it to the Admin, who pays the store.</span>
           </div>
         </Section>
@@ -99,47 +99,22 @@ function FindInvoice({ onClose }: { onClose: () => void }) {
 }
 
 /**
- * The return itself (R16): scan each returned unit's label — the batch barcode, one scan = one unit (R29a) — and count
- * units whose label is missing by item. Every unit is written off; confirming creates the return invoice at once.
+ * The return itself (R16): returned goods are never scanned. Type how many units of each invoiced item came back;
+ * confirming creates the return invoice at once.
  */
 export function ReturnInvoice({ invoice, onClose }: { invoice: any; onClose: () => void }) {
   const nav = useNavigate();
-  const [scans, setScans] = useState<{ code: string; lineId: number }[]>([]);
-  const [noLabel, setNoLabel] = useState<Record<number, string>>({});
+  const [qty, setQty] = useState<Record<number, string>>({});
   const [note, setNote] = useState('');
-  const [code, setCode] = useState('');
-  const [last, setLast] = useState<{ ok: boolean; text: string } | null>(null);
-  const input = useRef<HTMLInputElement>(null);
   const { busy, error, run } = useAction();
 
-  const count = (lineId: number) => scans.filter((x) => x.lineId === lineId).length + (Number(noLabel[lineId]) || 0);
-  const left = (l: any) => l.qty - l.returned_qty - count(l.id);
+  const count = (lineId: number) => Number(qty[lineId]) || 0;
   const total = invoice.lines.reduce((t: number, l: any) => t + count(l.id) * l.rate, 0);
   const units = invoice.lines.reduce((t: number, l: any) => t + count(l.id), 0);
 
-  const scan = async (ev: FormEvent) => {
-    ev.preventDefault();
-    const c = code.trim();
-    if (!c) return;
-    setCode('');
-    try {
-      const b = await api<any>(`/batches/lookup${qs({ barcode: c })}`);
-      if (b.box) throw new Error('old label: give the unit to the Super Admin to write off, or count it under "no label"');
-      const same = invoice.lines.filter((l: any) => l.sku_id === b.sku_id);
-      if (same.length === 0) throw new Error(`${b.item} (MRP ${num(b.mrp)}) is not on this invoice`);
-      const line = same.find((l: any) => left(l) > 0);
-      if (!line) throw new Error(`all ${same[0].qty} unit(s) of ${same[0].item_name} invoiced are already counted`);
-      setScans((s) => [...s, { code: c, lineId: line.id }]);
-      setLast({ ok: true, text: `✓ ${c} · ${line.item_name} (MRP ${num(line.mrp)}) · ${count(line.id) + 1} returned` });
-    } catch (err: any) {
-      setLast({ ok: false, text: `✗ ${c}: ${err.message}` });
-    } finally {
-      input.current?.focus();
-    }
-  };
   const confirm = async () => {
-    const body = { invoice_id: invoice.id, note, scans: scans.map((x) => x.code),
-      no_label: Object.entries(noLabel).map(([id, q]) => ({ invoice_line_id: Number(id), qty: Number(q) || 0 })).filter((x) => x.qty > 0) };
+    const body = { invoice_id: invoice.id, note,
+      lines: Object.entries(qty).map(([id, q]) => ({ invoice_line_id: Number(id), qty: Number(q) || 0 })).filter((x) => x.qty > 0) };
     const r = await run(() => api<any>('/returns', { body }));
     if (r) { onClose(); nav(`/credit-notes/${r.id}`); }
   };
@@ -152,30 +127,22 @@ export function ReturnInvoice({ invoice, onClose }: { invoice: any; onClose: () 
         <button disabled={busy || units === 0} onClick={confirm}>{busy ? 'Saving…' : 'Confirm return'}</button>
       </>}>
       <ErrorBox error={error} />
-      <p className="muted" style={{ marginTop: 0 }}>Scan every returned unit. Returned goods are written off; the store is paid in cash at the invoice rate.</p>
-      <form onSubmit={scan} className="toolbar">
-        <input ref={input} value={code} onChange={(e) => setCode(e.target.value)} placeholder="Scan a label…" autoFocus style={{ fontSize: 20, width: 300 }} />
-        <button type="submit" disabled={!code.trim()}>Add</button>
-        {scans.length > 0 && <button type="button" className="secondary" onClick={() => setScans((s) => s.slice(0, -1))}>Undo last scan</button>}
-      </form>
-      {last && <div className={last.ok ? 'notice' : 'error'} style={{ fontWeight: 600 }}>{last.text}</div>}
-      <div className="table-wrap" style={{ marginTop: 8 }}>
+      <p className="muted" style={{ marginTop: 0 }}>Enter how many units of each item came back. Returned goods are written off; the store is paid in cash at the invoice rate.</p>
+      <div className="table-wrap">
         <table className="grid">
           <thead><tr><th>Company</th><th>Item</th><th>Unit</th><th className="n">MRP</th><th className="n">Rate</th><th className="n">Invoiced</th>
-            <th className="n">Returned before</th><th className="n">Scanned</th><th className="n">No label</th><th className="n">Amount ₹</th></tr></thead>
+            <th className="n">Returned before</th><th className="n">Returned now</th><th className="n">Amount ₹</th></tr></thead>
           <tbody>
-            {invoice.lines.map((l: any) => {
-              const scanned = scans.filter((x) => x.lineId === l.id).length;
-              const room = l.qty - l.returned_qty - scanned;
+            {invoice.lines.map((l: any, i: number) => {
+              const room = l.qty - l.returned_qty;
               return (
                 <tr key={l.id} className={count(l.id) > 0 ? 'ok' : ''}>
                   <td>{l.manufacturer}</td><td>{l.item_name}</td><td>{l.pack}</td><td className="n">{num(l.mrp)}</td><td className="n">{money(l.rate)}</td>
                   <td className="n">{num(l.qty)}</td><td className="n">{l.returned_qty ? num(l.returned_qty) : ''}</td>
-                  <td className="n"><b>{scanned || ''}</b></td>
                   <td className="n">{room > 0
-                    ? <NumberInput value={noLabel[l.id] ?? ''} style={{ width: 60 }}
-                        onChange={(v) => setNoLabel({ ...noLabel, [l.id]: v === '' ? '' : String(Math.min(Number(v), room)) })} />
-                    : ''}</td>
+                    ? <NumberInput value={qty[l.id] ?? ''} style={{ width: 70 }} autoFocus={i === 0}
+                        onChange={(v) => setQty({ ...qty, [l.id]: v === '' ? '' : String(Math.min(Number(v), room)) })} />
+                    : <span className="muted">all back</span>}</td>
                   <td className="n">{count(l.id) ? money(count(l.id) * l.rate) : ''}</td>
                 </tr>
               );

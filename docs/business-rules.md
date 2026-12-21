@@ -58,16 +58,16 @@
 10. **Five personas, one per user:** Super Admin, Admin, Sales Rep, Receiving Agent,
     Delivery Agent (product owner, Dec 2026). A user has exactly one.
     - **Super Admin:** everything — users, settings, rates;
-      sets R1/R2/R3 (Rate Update); approves every receipt and every Admin price proposal;
+      sets R1/R2/R3 when approving every receipt (Approvals, the only place rates are set);
       Items (inactive items, fixes);
       Near expiry and write-offs; the commission report.
-    - **Admin:** Dashboard; everyone's orders; stores and areas; price proposals (Rate
-      Update, R11a); **item grouping**; invoices; reports (sales, stock).
+    - **Admin:** Dashboard; everyone's orders; stores and areas; R1/R2/R3 to view (on Inventory,
+      R11a); **item grouping**; invoices; reports (sales, stock).
     - **Sales Rep** (sometimes called "Sales Admin"): talks to customers, takes orders and adds new stores (R41);
       sees only their own orders. Generates each order's **Delivery Note** and, once the
-      Delivery Agent confirms it, its **invoice** (R3). No Dashboard, Rate Update or Reports —
-      they start on Orders, and see their own orders' invoices. Their Inventory page lists only what they can order now: free boxes of
-      rated, active items (company, group, item, unit, MRP, available). Paid commission on volume — worked out outside the system from the
+      Delivery Agent confirms it, its **invoice** (R3). No Dashboard, Approvals or Reports —
+      they start on Orders, and see their own orders' invoices. Their Inventory page lists only what they can order now: free units of
+      rated, active items (company, group, item, packaging, unit, MRP, **R1/R2/R3** — the rates they quote to stores by tier; MRP is the store's selling price — and available). Paid commission on volume — worked out outside the system from the
       Super Admin's commission report (R38a).
     - **Receiving Agent:** receives and labels trucks; every receipt's prices wait for a
       Super Admin (R11b). Handles **returns end to end** (R16). Sees
@@ -77,24 +77,24 @@
       takes it), loads each by barcode, reduces or removes items if needed and confirms it
       (R3, R7). No invoicing, no cancelling. Only Dispatch: no Dashboard, Inventory or Stores
       screens. They see the waiting Delivery Notes and the ones they took.
-11. **Rates are Super Admin only.** Others can see rates but not
-    change them directly.
-11a. **Price approvals.** An Admin can *propose* R1/R2/R3 for an item + MRP from
-    Rate Update; the proposal lands on the Super Admin's **Approvals** page and
-    nothing changes until a Super Admin approves it (rejecting needs a reason, which the
-    proposer sees). One pending proposal per item + MRP (a newer one replaces it); the
-    proposer can withdraw it. A Super Admin's own edits apply directly, also while approving
-    a receipt. Every proposal, approval and rejection is in the activity log.
+11. **Rates are Super Admin only, and set only on Approvals.** The Admin and the Sales Rep see
+    them (R1/R2/R3 columns on Inventory) but cannot change them. There is no Rate Update screen.
+11a. **No price proposals** (product owner, Dec 2026). Rates are set when goods arrive: the
+    Super Admin gives a new item or new MRP its R1/R2/R3 while approving the receipt (R11b).
+    Rates change only when the next receipt of that item + MRP is approved — a mistake
+    waits for the next truck (product owner, Dec 2026). Every change is in the activity log.
 11b. **Goods are labelled as they are unloaded; the Super Admin approves the prices**
     (product owner, Dec 2026). The Receiving Agent enters each line (product and manufacturer,
     MRP, expiry, quantity; no cost, R19) — new items and manufacturers are created there — and
     the units go into stock at once with their batch barcode, so labels are
     printed straight away. They are in the warehouse but **not available**: reps can't order
-    them and they can't be loaded. The Super Admin's approval only confirms or changes
-    **R1/R2/R3** (required where the item + MRP has no rates yet) and releases the boxes for
-    reservation; reps then book all future orders of that item + MRP at those rates. There
-    is no rejecting and no editing of the goods at approval. A Super Admin's own receipts are
-    available at once.
+    them and they can't be loaded. The Super Admin's approval **keeps each line's previous
+    R1/R2/R3 or sets new ones** (required where the item + MRP has no rates yet; no item is
+    ever sold without rates) and releases the boxes for reservation. Rates belong to the
+    item + MRP, not the truck: new rates apply to all its unsold stock, old trucks included,
+    for every order placed afterwards (orders already placed keep their price, R21). There
+    is no rejecting and no editing of the goods at approval. **A Super Admin's own receipts
+    wait on Approvals too.**
 11e. **A truck can be received in parts** (product owner, Dec 2026). A delivery is identified
     by **vehicle number + date** (a truck never delivers twice in one day). The Receiving
     Agent enters the truck once, then sends lines as they unload — e.g. the 10 boxes a
@@ -110,9 +110,9 @@
 11c. **Fixed once created.** A manufacturer's name can't be changed (it can be made
     inactive), and an item's manufacturer can't change. An MRP exists only once stock with
     that MRP has been received; it can't be added ahead of stock. Item name, unit, content,
-    minimum stock and active are edited by the Super Admin on the Products page.
+    minimum stock and active are edited by the Super Admin on the Inventory page (Edit on the product row).
 11d. **Item grouping is the Admins' job.** Admins and Super Admins set, change or clear an
-    item's group at any time, for one item or many at once (Products page), with no approval.
+    item's group at any time, for one item or many at once (Inventory page: tick the rows, then Set group), with no approval.
     Nobody else can: a new item from Receive arrives without a group. Groups are optional.
     The 1,065 automatic word-based groups were cleared on 12 Dec 2026 (backup kept) so
     Admins group everything themselves.
@@ -122,9 +122,14 @@
     ownership). Concurrent work is safe: an order line can be on
     only one open load at a time, stock changes are transactional, and every action
     records the user who did it.
+12b. **Pending by area** (product owner, Dec 2026). Admins and Super Admins see every order not
+    invoiced yet grouped by area: stores, orders, units, value, the oldest order, and how many
+    have no Delivery Note, wait for pickup, are being loaded, or are loaded and to be invoiced.
+    It is a view only; it doesn't decide what goes out on a day.
 13. **Orders change only while open** (product owner, Dec 2026): the rep changes quantities
     or cancels until the Delivery Note is generated; after that only the Delivery Agent
-    can reduce or remove items. (Automatic reductions when stock falls short, R14, still
+    can reduce or remove items. A change simply changes the quantity — no history of
+    changes is shown (kept simple). (Automatic reductions when stock falls short, R14, still
     apply to open orders.)
 
 | Capability | Super Admin | Admin | Sales Rep | Receiving Agent | Delivery Agent |
@@ -132,20 +137,21 @@
 | Users, personas, company settings | ✓ | | | | |
 | Items (edit, inactive), retire manufacturers | ✓ | | | | |
 | Item grouping | ✓ | ✓ | | | |
-| Rate Update (R1/R2/R3) | ✓ | view, propose (R11a) | | | |
-| Approve price proposals, and receipt prices (releases the stock) | ✓ | | | | |
+| R1/R2/R3: set when approving receipts | ✓ | view on Inventory (R11a) | | | |
+| Approvals: receipt prices (releases the stock) | ✓ | | | | |
 | Near expiry and expired write-offs (dashboard) | ✓ | | | | |
 | Stores, areas, districts | ✓ | ✓ | add (stores at R1) | | |
 | Receive and label stock (orderable after price approval) | ✓ | | | ✓ | |
 | Dashboard | ✓ | ✓ | | | |
 | View available stock (Inventory screen) | ✓ | ✓ | ✓ | | |
 | Stores screen (view) | ✓ | ✓ | ✓ | | |
+| Pending by area (orders not invoiced yet) | ✓ | ✓ | | | |
 | Create & submit orders | ✓ | ✓ | ✓ own | | |
 | Edit / discard draft orders (submitted orders are fixed) | ✓ | ✓ own | ✓ own | | |
 | Generate Delivery Note and invoice (own orders) | ✓ | | ✓ | | |
 | Load a Delivery Note: scan, reduce/remove, confirm | ✓ | | | | ✓ |
 | View invoices (Invoices screen) | ✓ | ✓ | | | ✓ |
-| Take returns (scan; print that Return invoice the same day) | ✓ | | | ✓ | |
+| Take returns (typed quantities; print that Return invoice the same day) | ✓ | | | ✓ | |
 | Return invoices list (see, print, pay) | ✓ | ✓ | | | |
 | Reports | all | all but commission | | | |
 | Commission report | ✓ | | | | |
@@ -161,10 +167,9 @@ All cells confirmed by the product owner (Dec 2026).
     created; printed on the load sheet and invoices).
 16. **Returns are simple: returned goods are always bad** (product owner, Dec 2026). The
     Receiving Agent handles them in one step, with no admin sign-off: find the store's invoice
-    on the Returns page (they have no Invoices screen), **scan every returned unit** (the batch
-    barcode, one scan = one unit; a unit must be of a batch that went out on that invoice, up
-    to what was invoiced less earlier returns), count any unit whose label is missing by item,
-    and confirm. Every returned unit is **written off** — nothing goes back to stock — and a
+    on the Returns page (they have no Invoices screen), **type how many units of each item came
+    back** — returns are never scanned — up to what was invoiced less earlier returns, and
+    confirm. Returned goods are **written off** — nothing goes back to stock — and a
     numbered **Return invoice** (R24) is created at once at the invoice rates. The agent prints
     it and hands it to the **Admin, who pays** the store in cash (outside the system). Only the
     Admin and Super Admin see the list of Return invoices; the agent can open just the one they
@@ -196,7 +201,7 @@ All cells confirmed by the product owner (Dec 2026).
     approving the receipt. A new MRP is not orderable until it has
     rates.
 20a. **Rate order: R1 ≥ R2 ≥ R3**. Enforced by the database,
-    the Rate Update screen and the CSV import. The 42 imported old-system rates that broke
+    receipt approval and the CSV import. The 42 imported old-system rates that broke
     it were sorted high-to-low on 31 Oct 2026; each change is in the activity log.
 21. **Price locked at order time.** Each order line stores the rate at submission; the
     invoice uses that locked rate even if rates change before loading.
@@ -229,11 +234,10 @@ All cells confirmed by the product owner (Dec 2026).
     packaging and item pack, and the batch barcode (e.g. **1000123**) — with no "7 of 40"
     counter. Units of the same item + MRP + expiry joining from a later part of the same
     truck get the same barcode. **One scan is one unit, and every read counts**: loading
-    takes one more of that batch's units off the shelf per scan, up to what is planned; a
-    returned unit must be of a batch that went out on that store's invoice. The system still
+    takes one more of that batch's units off the shelf per scan, up to what is planned (returns
+    are typed in, not scanned, R16). The system still
     tracks each unit internally (in the warehouse, on a truck, delivered, written off).
-    **Old labels** printed with per-unit codes (e.g. 1000123-07) are refused when loading or
-    receiving returns; the Super Admin scans them under **Dashboard › Write off old stock**,
+    **Old labels** printed with per-unit codes (e.g. 1000123-07) are refused when loading; the Super Admin scans them under **Dashboard › Write off old stock**,
     and each scan writes that one unit off.
 30. **Expiry (month/year) is mandatory** for every batch, picked from a list of this month
     up to 24 months ahead: food products don't keep longer, so a later month is refused as a

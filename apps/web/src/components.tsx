@@ -3,7 +3,7 @@ import { ApiError, api, qs, useLoad } from './api';
 
 export type Cap =
   | 'users.manage' | 'settings.manage'
-  | 'items.view' | 'items.manage' | 'rates.view' | 'rates.manage' | 'rates.propose' | 'items.group'
+  | 'items.view' | 'items.manage' | 'rates.view' | 'rates.manage' | 'items.group'
   | 'stores.view' | 'stores.manage' | 'stores.add'
   | 'stock.view' | 'stock.receive' | 'stock.adjust'
   | 'orders.create' | 'orders.all' | 'orders.manage' | 'dispatch.scan' | 'invoices.view'

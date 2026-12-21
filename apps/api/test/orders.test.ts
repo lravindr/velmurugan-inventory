@@ -46,8 +46,12 @@ describe('an order reserves the moment a line is added (R1, R2, R21)', () => {
     assert.equal(over.status, 409);
     assert.equal(over.body.details[0].reason, 'not enough stock');
     assert.equal((await stock(f.skuId)).reserved_qty, 5, 'unchanged');
+    assert.equal((await set(3)).status, 200);
+    const line = (await order(r.orderId, rep.token)).body.lines[0];
+    assert.deepEqual([line.qty_ordered, line.qty_cancelled], [3, 0], 'a change just changes the quantity, no history');
     assert.equal((await set(0)).status, 200);
     assert.equal((await stock(f.skuId)).reserved_qty, 0, '0 removes the line and releases it');
+    assert.equal((await order(r.orderId, rep.token)).body.lines.length, 0);
   });
 
   it('merges repeated items and drops zero quantities', async () => {
@@ -96,12 +100,15 @@ describe('an order reserves the moment a line is added (R1, R2, R21)', () => {
     assert.equal((await t.placeOrder(rep.token, storeId, [{ sku_id: f.skuId, qty: 1 }])).status, 409);
   });
 
-  it('keeps the locked price when rates change later', async () => {
+  it('a later truck approved at a higher R1 prices new orders (old stock included); placed orders keep their price', async () => {
     const f = await t.stockedItem(10);
     const { storeId } = await t.makeStore(1);
     const r = await t.placeOrder(rep.token, storeId, [{ sku_id: f.skuId, qty: 1 }]);
-    await t.put(`/skus/${f.skuId}/rates`, t.adminToken, { r1: 2500, r2: 2400, r3: 2300 });
-    assert.equal((await order(r.orderId)).body.lines[0].rate, 2000);
+    await t.receiveApproved(f.manufacturerId, [{ item_id: f.itemId, mrp: 150, expiry: month(12), qty: 10 }], { r1: 2010, r2: 1950, r3: 1900 });
+    assert.equal((await order(r.orderId)).body.lines[0].rate, 2000, 'the placed order keeps X');
+    const next = await t.placeOrder(rep.token, storeId, [{ sku_id: f.skuId, qty: 15 }]);
+    assert.equal(next.status, 200, 'old and new boxes together');
+    assert.equal((await order(next.orderId)).body.lines[0].rate, 2010, 'a new order is at X+10');
   });
 
   it('never promises the same last units twice when several reps order at once — stock never goes below zero', async () => {
@@ -165,6 +172,47 @@ describe('who sees and changes what (R12, R13)', () => {
     assert.equal((await stock(f.skuId)).reserved_qty, 4, 'still reserved');
     const empty = await t.placeOrder(rep.token, storeId, []);
     assert.equal((await t.post(`/orders/${empty.orderId}/delivery-note`, rep.token)).status, 400, 'nothing to deliver');
+  });
+});
+
+describe('pending by area (R12b)', () => {
+  it('groups every order not invoiced yet by area and stage, for the Admin and Super Admin only', async () => {
+    const f = await t.stockedItem(50);
+    const agent = await t.makeUser('DELIVERY');
+    const { storeId, districtId } = await t.makeStore(1, 'PENDING DISTRICT');
+    const second = await t.makeStore(1, 'PENDING DISTRICT');
+    const place = async (store: number, qty: number, who = rep) => (await t.placeOrder(who.token, store, [{ sku_id: f.skuId, qty }])).orderId;
+    const note = async (id: number) => (await t.post(`/orders/${id}/delivery-note`, rep.token)).body.id;
+    const scan = async (dn: number) => assert.equal((await t.post(`/loads/${dn}/scan`, agent.token, { barcode: f.barcode })).status, 200);
+    const noNote = await place(storeId, 2, rep2);
+    const waiting = await place(storeId, 3);
+    await note(waiting);
+    const loading = await place(second.storeId, 4);
+    await scan(await note(loading));
+    const loaded = await place(storeId, 1);
+    const dn = await note(loaded);
+    await scan(dn);
+    assert.equal((await t.post(`/loads/${dn}/confirm`, agent.token)).status, 200);
+    const invoiced = await place(storeId, 1);
+    await t.deliver(rep.token, agent.token, invoiced, { [f.barcode]: 1 });
+    const cancelled = await place(storeId, 1);
+    assert.equal((await t.post(`/orders/${cancelled}/cancel`, rep.token)).status, 200);
+    // Another area of the same district is its own row.
+    const area2 = (await t.post('/areas', t.adminToken, { district_id: districtId, name: 'PENDING AREA 2' })).body.id;
+    const store3 = (await t.post('/stores', t.adminToken, { name: t.unique('Store '), area_id: area2, rate_tier: 1, distance: 'NEAR' })).body.id;
+    const elsewhere = await place(store3, 5);
+
+    for (const token of [salesAdmin.token, t.adminToken]) {
+      const r = await t.get(`/orders/by-area?district_id=${districtId}`, token);
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+      assert.equal(r.body.length, 2);
+      const a = r.body.find((x: any) => x.area === 'PENDING DISTRICT TOWN');
+      assert.deepEqual([a.stores, a.no_note, a.waiting, a.loading, a.to_invoice, a.units, a.value], [2, 1, 1, 1, 1, 10, 20000]);
+      assert.deepEqual(a.orders.map((o: any) => o.id), [noNote, waiting, loading, loaded], 'oldest first; not the invoiced or cancelled ones');
+      assert.deepEqual(r.body.find((x: any) => x.area === 'PENDING AREA 2').orders.map((o: any) => o.id), [elsewhere]);
+    }
+    assert.ok((await t.get('/orders/by-area', salesAdmin.token)).body.length >= 2, 'all districts');
+    for (const u of [rep, agent, await t.makeUser('RECEIVING')]) assert.equal((await t.get('/orders/by-area', u.token)).status, 403);
   });
 });
 

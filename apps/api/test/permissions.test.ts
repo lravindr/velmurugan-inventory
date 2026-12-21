@@ -28,9 +28,9 @@ const caps = async (tok: string) => (await t.get('/auth/me', tok)).body.caps.sor
 const BASE = ['dashboard.view', 'items.view', 'stock.view', 'stores.view'];
 
 describe('persona capabilities reported to the apps (one persona per user)', () => {
-  it('Admin: everyone\'s orders, stores, price proposals, grouping, invoices, reports', async () => {
+  it('Admin: everyone\'s orders, stores, rates (view only), grouping, invoices, reports', async () => {
     assert.deepEqual(await caps(admin.token), [...BASE, 'invoices.view', 'items.group', 'orders.all', 'orders.create', 'orders.manage',
-      'rates.propose', 'rates.view', 'reports.stock', 'reports.view', 'returns.view', 'stores.manage'].sort());
+      'rates.view', 'reports.stock', 'reports.view', 'returns.view', 'stores.manage'].sort());
   });
   it('Receiving Agent: receives stock, handles returns end to end', async () => {
     assert.deepEqual(await caps(receiving.token), ['items.view', 'returns.receive', 'returns.record', 'stock.receive'].sort());
@@ -55,9 +55,6 @@ describe('Super Admin only', () => {
     ['list users', (tok) => t.get('/users', tok)],
     ['create users', (tok) => t.post('/users', tok, { full_name: 'X', username: 'x1', password: 'secret12', role: 'ADMIN' })],
     ['change settings', (tok) => t.put('/settings', tok, { company_name: 'HACKED' })],
-    ['set rates', (tok) => t.put(`/skus/${fixture.skuId}/rates`, tok, { r1: 1, r2: 1, r3: 1 })],
-    ['approve rate changes', (tok) => t.post('/rate-requests/1/approve', tok, {})],
-    ['reject rate changes', (tok) => t.post('/rate-requests/1/reject', tok, { reason: 'no' })],
     ['create manufacturers', (tok) => t.post('/manufacturers', tok, { name: 'NOPE' })],
     ['create items', (tok) => t.post('/items', tok, { manufacturer_id: fixture.manufacturerId, name: 'Nope' })],
     ['edit or deactivate items', (tok) => t.put(`/items/${fixture.itemId}`, tok, { name: 'Nope', active: false })],
@@ -98,12 +95,11 @@ describe('Admin', () => {
   });
 
   it('sees rates; the agents and reps do not; cost is not recorded anywhere (R19)', async () => {
-    assert.equal((await t.get('/rates', admin.token)).status, 200);
+    assert.equal(Number((await t.get('/stock', admin.token)).body.find((s: any) => s.sku_id === fixture.skuId).r1) > 0, true, 'rates on Inventory');
     const asAdmin = await t.get(`/stock/skus/${fixture.skuId}`, admin.token);
     assert.ok(!('cost_per_box' in asAdmin.body.batches[0]));
     for (const u of [receiving, delivery]) assert.equal((await t.get(`/stock/skus/${fixture.skuId}`, u.token)).status, 403, 'no stock screens at all');
     for (const u of [receiving, delivery, rep]) {
-      assert.equal((await t.get('/rates', u.token)).status, 403);
       const items = await t.get(`/items?manufacturer_id=${fixture.manufacturerId}`, u.token);
       assert.equal(items.body[0].skus[0].r1, null, 'rates hidden in the item list');
     }

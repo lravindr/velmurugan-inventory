@@ -17,19 +17,18 @@ describe('dashboard alerts', () => {
 
   it('counts units and item lines in stock', async () => {
     const { manufacturerId, itemId } = await t.makeItem();
-    await t.receive(t.adminToken, manufacturerId, [
+    await t.receiveApproved(manufacturerId, [
       { item_id: itemId, mrp: 150, expiry: month(12), qty: 10 },
       { item_id: itemId, mrp: 175, expiry: month(12), qty: 5 },
     ]);
     const a = (await t.get('/alerts', t.adminToken)).body;
     assert.equal(a.total_boxes, 15);
     assert.equal(a.skus_in_stock, 2);
-    assert.equal(a.unrated_in_stock, 2);
   });
 
   it('lists batches expiring within the configured window, soonest first', async () => {
     const { manufacturerId, itemId } = await t.makeItem();
-    await t.receive(t.adminToken, manufacturerId, [
+    await t.receiveApproved(manufacturerId, [
       { item_id: itemId, mrp: 60, expiry: month(1), qty: 3 },
       { item_id: itemId, mrp: 60, expiry: month(0), qty: 2 },
       { item_id: itemId, mrp: 60, expiry: month(6), qty: 4 },
@@ -56,7 +55,7 @@ describe('dashboard alerts', () => {
 
   it('lists active items below their minimum stock', async () => {
     const { manufacturerId, itemId } = await t.makeItem({ minStock: 50 });
-    const r = await t.receive(t.adminToken, manufacturerId, [{ item_id: itemId, mrp: 80, expiry: month(12), qty: 49 }]);
+    const r = await t.receiveApproved(manufacturerId, [{ item_id: itemId, mrp: 80, expiry: month(12), qty: 49 }]);
     const skuId = r.body.batches[0].sku_id;
     let low = (await t.get('/alerts', t.adminToken)).body.low_stock;
     assert.ok(low.some((s: any) => s.sku_id === skuId && s.available_qty === 49 && s.min_stock === 50));

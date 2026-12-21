@@ -1,5 +1,6 @@
 import bcrypt from 'bcryptjs';
 import pg from 'pg';
+import assert from 'node:assert/strict';
 
 // Tests never touch the real "vinv" database: each test file gets a fresh copy of this one.
 const TEST_DB = 'vinv_test';
@@ -87,17 +88,34 @@ export async function startTestApp() {
     return { manufacturerId: m.body.id as number, itemId: i.body.id as number };
   }
 
-  /** Receives stock for one item; returns the receipt result (batches with barcodes). */
+  /** Receives stock for one item; returns the receipt result (batches with barcodes). Every receipt waits on Approvals. */
   async function receive(token: string, manufacturerId: number, lines: { item_id: number; mrp: number; expiry: string; qty: number }[]) {
     return post('/receipts', token, { receipt_date: today(), supplier_invoice_no: 'SUP-1', supplier_invoice_date: today(), manufacturer_id: manufacturerId, vehicle_no: 'tn29ab1234', lines });
   }
 
-  /** Item with one received batch of `qty` boxes at MRP 150, rated, expiring in a year. */
+  type Rates = { r1: number; r2: number; r3: number };
+  /** The Super Admin approves a receipt: `rates[n]` sets line n's R1/R2/R3 (omitted lines keep their current rates). */
+  async function approve(requestId: number, rates: (Rates | undefined)[] = []) {
+    const lines = rates.map((r, index) => (r ? { index, rates: r } : null)).filter(Boolean);
+    const r = await post(`/receipt-requests/${requestId}/approve`, adminToken, { lines });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    return r;
+  }
+
+  /** Receives and approves at once, every line at the same rates (the usual setup for tests about selling). */
+  async function receiveApproved(manufacturerId: number, lines: { item_id: number; mrp: number; expiry: string; qty: number }[],
+    rates: Rates = { r1: 2000, r2: 1950, r3: 1900 }) {
+    const r = await receive(adminToken, manufacturerId, lines);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    await approve(r.body.request_id, lines.map(() => rates));
+    return r;
+  }
+
+  /** Item with one received batch of `qty` boxes at MRP 150, approved at R 2000/1950/1900, expiring in a year. */
   async function stockedItem(qty = 20) {
     const { manufacturerId, itemId } = await makeItem();
-    const r = await receive(adminToken, manufacturerId, [{ item_id: itemId, mrp: 150, expiry: month(12), qty }]);
+    const r = await receiveApproved(manufacturerId, [{ item_id: itemId, mrp: 150, expiry: month(12), qty }]);
     const batch = r.body.batches[0];
-    await put(`/skus/${batch.sku_id}/rates`, adminToken, { r1: 2000, r2: 1950, r3: 1900 });
     return { manufacturerId, itemId, skuId: batch.sku_id as number, batchId: batch.id as number, barcode: batch.barcode as string };
   }
 
@@ -194,7 +212,7 @@ export async function startTestApp() {
     return out;
   }
 
-  return { app, pool, call, get, post, put, csv, login, adminToken, makeUser, makeItem, receive, stockedItem, makeStore, placeOrder, sql, unique, close,
+  return { app, pool, call, get, post, put, csv, login, adminToken, makeUser, makeItem, receive, approve, receiveApproved, stockedItem, makeStore, placeOrder, sql, unique, close,
            changeStock, boxCodes, scanBoxes, boxEntries, deliver };
 }
 

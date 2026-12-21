@@ -13,8 +13,7 @@ export interface SessionUser {
 /** Capabilities from the persona table in docs/business-rules.md (R10). */
 export type Cap =
   | 'users.manage' | 'settings.manage'
-  | 'items.view' | 'items.manage' | 'rates.view' | 'rates.manage' // rates.manage: set rates directly and approve proposals
-  | 'rates.propose'    // propose rate changes for a Super Admin to approve (R11a)
+  | 'items.view' | 'items.manage' | 'rates.view' | 'rates.manage' // rates.manage: set R1/R2/R3 (Super Admin, R11a)
   | 'items.group'      // set and change item groups (Admin, Super Admin)
   | 'stores.view' | 'stores.manage'
   | 'stores.add'       // add a new store (and its area) — Sales Reps; editing and archiving stay with stores.manage
@@ -33,13 +32,13 @@ export type Cap =
   | 'reports.commission'; // sales-rep volume for commission (Super Admin)
 
 const ALL_CAPS: Cap[] = ['users.manage', 'settings.manage', 'items.view', 'items.manage',
-  'rates.view', 'rates.manage', 'rates.propose', 'items.group', 'stores.view', 'stores.manage', 'stores.add', 'stock.view', 'stock.receive',
+  'rates.view', 'rates.manage', 'items.group', 'stores.view', 'stores.manage', 'stores.add', 'stock.view', 'stock.receive',
   'stock.adjust', 'orders.create', 'orders.all', 'orders.manage', 'dispatch.scan', 'invoices.view',
   'returns.record', 'returns.receive', 'returns.view', 'reports.view', 'reports.stock', 'reports.commission', 'dashboard.view'];
 
 const PERSONA_CAPS: Record<Exclude<Role, 'SUPER_ADMIN'>, Cap[]> = {
   // Everyone's orders, stores, price proposals, grouping, invoices, reports.
-  ADMIN: ['stores.manage', 'rates.view', 'rates.propose', 'items.group', 'orders.create', 'orders.all', 'orders.manage',
+  ADMIN: ['stores.manage', 'rates.view', 'items.group', 'orders.create', 'orders.all', 'orders.manage',
           'invoices.view', 'returns.view', 'reports.view', 'reports.stock'],
   // Talks to customers and takes orders (sees only their own); generates each order's Delivery Note and invoice and sees
   // those invoices. No Dashboard, Rate Update or Reports.

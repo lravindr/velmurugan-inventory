@@ -110,11 +110,20 @@ describe('goods are labelled at unloading; the Super Admin approves the prices (
     assert.deepEqual(rows.map((r: any) => [r.content, r.mrps]), [['24 PAK', '50'], ['60 PAK', '50,60']]);
   });
 
-  it("a Super Admin's own receipt is available at once", async () => {
+  it("a Super Admin's own receipt also waits on Approvals, the only place rates are set; keeping the current rates is enough", async () => {
     const f = await t.stockedItem(1);
     const r = await t.post('/receipts', t.adminToken, receipt(f.manufacturerId, [{ item_id: f.itemId, mrp: 150, expiry: month(8), qty: 2 }]));
-    assert.deepEqual([r.body.pending, r.body.posted], [false, true]);
+    assert.deepEqual([r.body.pending, r.body.posted], [true, false]);
+    assert.deepEqual([(await stockOf(f.skuId)).physical_qty, (await stockOf(f.skuId)).pending_qty], [1, 2]);
+    assert.equal((await t.post(`/receipt-requests/${r.body.request_id}/approve`, t.adminToken, {})).status, 200, 'the previous rates are approved as they are');
     assert.deepEqual([(await stockOf(f.skuId)).physical_qty, (await stockOf(f.skuId)).pending_qty], [3, 0]);
+    assert.equal(Number((await t.sql('SELECT r1 FROM sku WHERE id = $1', [f.skuId]))[0].r1), 2000);
+  });
+
+  it('there is no other way to set rates (no Rate Update)', async () => {
+    const f = await t.stockedItem(1);
+    assert.equal((await t.put(`/skus/${f.skuId}/rates`, t.adminToken, { r1: 3000, r2: 2900, r3: 2800 })).status, 404);
+    assert.equal((await t.get('/rates', t.adminToken)).status, 404);
   });
 
   it('a Receiving Agent sees only their own receipts; and has no Dashboard', async () => {
@@ -185,14 +194,14 @@ describe('a truck received in parts (R11e)', () => {
     assert.equal(await count('SELECT sum(received_qty) AS n FROM batch WHERE receipt_id = $1', [p1.body.id]), 10);
   });
 
-  it("only the person who entered the truck adds to it; a Super Admin's own parts are available at once; an empty truck goes away", async () => {
+  it("only the person who entered the truck adds to it; a Super Admin's own parts wait on Approvals too; an empty truck goes away", async () => {
     const { manufacturerId, itemId } = await t.makeItem();
     const id = await truck(wh.token, { manufacturer_id: manufacturerId });
     assert.equal((await t.post(`/trucks/${id}/parts`, wh2.token, { lines: [line({ item_id: itemId, mrp: 150, qty: 1 })] })).status, 404);
     assert.equal((await t.post(`/trucks/${id}/done`, wh.token, {})).body.deleted, true);
     const own = await truck(t.adminToken, { manufacturer_id: manufacturerId });
     const posted = await t.post(`/trucks/${own}/parts`, t.adminToken, { lines: [line({ item_id: itemId, mrp: 150, qty: 2 })] });
-    assert.equal(posted.body.posted, true, JSON.stringify(posted.body));
+    assert.equal(posted.body.pending, true, JSON.stringify(posted.body));
   });
 
   it('vehicle number + date is the delivery: the same again continues the open truck, never a second one', async () => {
