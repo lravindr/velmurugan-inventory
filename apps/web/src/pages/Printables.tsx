@@ -138,7 +138,7 @@ export function InvoicePrint() {
             ))}
           </tbody>
           <tfoot>
-            <tr><td colSpan={5} className="n"><b>Total</b></td><td className="n"><b>{num(boxes)}</b></td><td /><td className="n"><b>₹{money(v.total)}</b></td></tr>
+            <tr><td colSpan={6} className="n"><b>Total</b></td><td className="n"><b>{num(boxes)}</b></td><td /><td className="n"><b>₹{money(v.total)}</b></td></tr>
           </tfoot>
         </table>
         <p><b>{rupeesInWords(v.total)}</b></p>
@@ -183,7 +183,7 @@ export function CreditNotePrint() {
             ))}
           </tbody>
           <tfoot>
-            <tr><td colSpan={5} className="n"><b>Total</b></td><td className="n"><b>{num(lines.reduce((t: number, l: any) => t + l.received_qty, 0))}</b></td>
+            <tr><td colSpan={6} className="n"><b>Total</b></td><td className="n"><b>{num(lines.reduce((t: number, l: any) => t + l.received_qty, 0))}</b></td>
               <td /><td className="n"><b>₹{money(cn.total)}</b></td></tr>
           </tfoot>
         </table>
