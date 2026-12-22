@@ -18,6 +18,10 @@
    each line is reserved as soon as the rep adds it, and everyone sees the lower
    availability at once. A line (or a quantity increase) that isn't fully available is
    refused, so stock can never be promised twice or go below zero.
+2a. **Taking an order on a phone** (product owner, Dec 2026): the rep picks the store, then a
+   company (required), then taps an item to enter its quantity in a panel with − / +. The
+   panel won't add more than is available. Change quantities works the same way, with the
+   order's items listed first. On a laptop the order keeps one list with a quantity box per item.
 
 ## Invoicing & delivery
 3. **One order → one Delivery Note → one invoice; there are no trucks** (product owner, Dec

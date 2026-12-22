@@ -191,6 +191,8 @@ export function OrderEditor({ order, onClose, onSaved }: { order: any; onClose: 
   const [storeId, setStoreId] = useState<number | null>(order.store_id ?? null);
   const [storeQ, setStoreQ] = useState('');
   const [itemQ, setItemQ] = useState('');
+  // Phone: the item whose quantity is being entered (R2): tapping an item opens this panel.
+  const [sheet, setSheet] = useState<any>(null);
   const startQty = () => Object.fromEntries((order.lines ?? []).filter((l: any) => l.open_qty > 0).map((l: any) => [l.sku_id, String(l.open_qty)]));
   const [qty, setQty] = useState<Record<number, string>>(startQty);
   const reserved = useRef<Record<number, string>>(startQty());   // what the server holds for this order
@@ -274,6 +276,19 @@ export function OrderEditor({ order, onClose, onSaved }: { order: any; onClose: 
     return orderIdRef.current ? onSaved() : onClose();
   };
 
+  // Phone: what is on the order now, and one tappable card per item.
+  const chosenItems = items.filter((x) => Number(qty[x.sku_id]) > 0);
+  const itemCard = (x: any) => {
+    const n = Number(qty[x.sku_id]) || 0;
+    return (
+      <button key={x.sku_id} type="button" className={'card' + (n > 0 ? ' ok' : '')} onClick={() => setSheet(x)}>
+        <div className="line"><span className="t">{x.item}</span>{n > 0 && <b className="qty-badge">× {num(n)}</b>}</div>
+        <div className="s">{x.manufacturer}{x.item_group ? ` › ${x.item_group}` : ''} · {packLine(x)} · MRP {num(x.mrp)}</div>
+        <div className="line" style={{ marginTop: 4 }}><b>₹{money(x.rate)}</b><span className="s">{num(x.available_qty)} available</span></div>
+      </button>
+    );
+  };
+
   return (
     <Modal wide title={isNew && !orderId ? 'New order' : `${isNew ? 'New order' : order.order_no} · ${store?.store ?? store?.name ?? order.store}`} onClose={finish}
       actions={<>
@@ -310,18 +325,27 @@ export function OrderEditor({ order, onClose, onSaved }: { order: any; onClose: 
         <>
           <p style={{ marginTop: 0 }}><b>{store?.store ?? store?.name}</b> · {store?.area} · {store?.district} · prices at R{store?.rate_tier}
             {isNew && !orderId && <button className="small link" style={{ marginLeft: 8 }} onClick={() => { setStoreId(null); setQty({}); }}>change store</button>}</p>
-          <p className="muted" style={{ marginTop: 0 }}>Each quantity is reserved as soon as you enter it (leave the box or press Enter); 0 removes the item.</p>
+          <p className="muted" style={{ marginTop: 0 }}>{phone ? 'Choose a company, then tap an item to enter its quantity. It is reserved at once.'
+            : 'Each quantity is reserved as soon as you enter it (leave the box or press Enter); 0 removes the item.'}</p>
+          {phone && mfr && (
+            <div className="row" style={{ margin: '0 0 8px', gap: 10 }}>
+              <button type="button" className="secondary" onClick={() => { setMfr(''); setGroup(''); setItemQ(''); }}>‹ Companies</button>
+              <b style={{ fontSize: 16 }}>{mfr}</b>
+            </div>
+          )}
+          {(!phone || mfr) && (
           <div className="toolbar">
-            <select value={mfr} onChange={(e) => { setMfr(e.target.value); setGroup(''); setItemQ(''); }}>
+            {!phone && <select value={mfr} onChange={(e) => { setMfr(e.target.value); setGroup(''); setItemQ(''); }}>
               <option value="">All companies</option>
               {companies.map((m) => <option key={m} value={m}>{m}</option>)}
-            </select>
+            </select>}
             {groups.length > 0 && <select value={group} onChange={(e) => setGroup(e.target.value)}>
               <option value="">All groups</option>
               {groups.map((g) => <option key={g} value={g}>{g}</option>)}
             </select>}
             <input placeholder={mfr ? `Search ${mfr} items` : 'Search items'} value={itemQ} onChange={(e) => setItemQ(e.target.value)} style={{ width: phone ? undefined : 320 }} />
           </div>
+          )}
           <Loading loading={catalogue.loading && !catalogue.data} error={catalogue.error} />
           {catalogue.data && items.length === 0 && (
             <div className="error">
@@ -330,27 +354,33 @@ export function OrderEditor({ order, onClose, onSaved }: { order: any; onClose: 
                 : itemQ ? `No ${mfr ? mfr + ' ' : ''}items match "${itemQ}".` : `${mfr} has nothing in stock to order.`}
             </div>
           )}
-          {items.length === 0 ? null : phone ? (
-            <div className="cards">
-              {items.slice(0, 200).map((x) => {
-                const n = Number(qty[x.sku_id]) || 0;
-                return (
-                  <div key={x.sku_id} className={'card' + (n > 0 ? ' ok' : '')}>
-                    <div className="t">{x.item}</div>
-                    <div className="s">{x.manufacturer}{x.item_group ? ` › ${x.item_group}` : ''} · {packLine(x)}</div>
-                    <div className="line" style={{ marginTop: 6 }}>
-                      <span>MRP {num(x.mrp)} · <b>₹{money(x.rate)}</b><div className="s">{num(x.available_qty)} available</div></span>
-                      <span className="stepper">
-                        <button type="button" className="secondary" disabled={n === 0} onClick={() => setBoxes(x.sku_id, n - 1)} aria-label="One less">−</button>
-                        <NumberInput className="" {...typed(x.sku_id)} placeholder="0" />
-                        <button type="button" onClick={() => setBoxes(x.sku_id, n + 1)} aria-label="One more">+</button>
-                      </span>
-                    </div>
-                  </div>
-                );
-              })}
-              {items.length > 200 && <p className="muted">Showing 200 of {num(items.length)} — pick a group or search.</p>}
-            </div>
+          {phone ? (
+            !mfr ? (
+              // Step 2 on a phone: what is on the order so far, then the companies to choose from.
+              <>
+                {chosenItems.length > 0 && <>
+                  <h4 style={{ margin: '4px 0 6px' }}>On this order</h4>
+                  <div className="cards" style={{ marginBottom: 14 }}>{chosenItems.map(itemCard)}</div>
+                </>}
+                <h4 style={{ margin: '4px 0 6px' }}>Choose a company</h4>
+                <div className="cards">
+                  {companies.map((m) => {
+                    const all = (catalogue.data ?? []).filter((x: any) => x.manufacturer === m);
+                    const on = chosenItems.filter((x) => x.manufacturer === m).length;
+                    return (
+                      <button key={m} type="button" className={'card' + (on ? ' ok' : '')} onClick={() => setMfr(m)}>
+                        <div className="line"><span className="t">{m}</span><span className="muted">›</span></div>
+                        <div className="s">{num(all.length)} items{on ? ` · ${num(on)} on this order` : ''}</div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </>
+            ) : (
+              <div className="cards">
+                {items.filter((x) => x.manufacturer === mfr).slice(0, 200).map(itemCard)}
+              </div>
+            )
           ) : (
           <div className="table-wrap" style={{ maxHeight: '55vh' }}>
             <table className="grid">
@@ -370,6 +400,39 @@ export function OrderEditor({ order, onClose, onSaved }: { order: any; onClose: 
           {!phone && items.length > 400 && <p className="muted">Showing 400 of {num(items.length)} — search to narrow down.</p>}
         </>
       )}
+      {sheet && <QtySheet x={sheet} current={Number(qty[sheet.sku_id]) || 0} onClose={() => setSheet(null)}
+        onSave={(n) => { setSheet(null); setBoxes(sheet.sku_id, n); }} />}
     </Modal>
+  );
+}
+
+/**
+ * Phone: the quantity panel for one item (R2). Saving reserves it at once, as typing a quantity does on a laptop;
+ * 0 or Remove takes the item off the order.
+ */
+function QtySheet({ x, current, onSave, onClose }: { x: any; current: number; onSave: (n: number) => void; onClose: () => void }) {
+  const [v, setV] = useState(current ? String(current) : '1');
+  const n = Number(v) || 0;
+  const max = Number(x.available_qty) + current;   // free now, plus what this order already holds
+  return (
+    <div className="sheet-back" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="sheet" role="dialog" aria-label={`Quantity of ${x.item}`}>
+        <div style={{ fontSize: 18, fontWeight: 700 }}>{x.item}</div>
+        <div className="muted">{x.manufacturer} · {packLine(x)} · MRP {num(x.mrp)}</div>
+        <div className="line" style={{ margin: '8px 0 14px' }}><b>₹{money(x.rate)}</b><span>{num(max)} available</span></div>
+        <div className="stepper big">
+          <button type="button" className="secondary" disabled={n === 0} onClick={() => setV(String(Math.max(0, n - 1)))} aria-label="One less">−</button>
+          <NumberInput className="" value={v} onChange={setV} autoFocus aria-label="Quantity" />
+          <button type="button" disabled={n >= max} onClick={() => setV(String(n + 1))} aria-label="One more">+</button>
+        </div>
+        {n > max && <div className="error" style={{ marginTop: 10 }}>Only {num(max)} available</div>}
+        <div className="sheet-actions">
+          {current > 0 && <button type="button" className="danger" onClick={() => onSave(0)}>Remove</button>}
+          <button type="button" className="secondary" onClick={onClose}>Cancel</button>
+          <button type="button" disabled={n > max || (n === 0 && current === 0)} onClick={() => onSave(n)}>
+            {current > 0 ? (n === 0 ? 'Remove' : 'Update') : `Add ${num(n)}`}</button>
+        </div>
+      </div>
+    </div>
   );
 }
