@@ -147,7 +147,7 @@
 | Stores screen (view) | ✓ | ✓ | ✓ | | |
 | Pending by area (orders not invoiced yet) | ✓ | ✓ | | | |
 | Create & submit orders | ✓ | ✓ | ✓ own | | |
-| Edit / discard draft orders (submitted orders are fixed) | ✓ | ✓ own | ✓ own | | |
+| Change or cancel orders until the Delivery Note (R13) | ✓ | ✓ | ✓ own | | |
 | Generate Delivery Note and invoice (own orders) | ✓ | | ✓ | | |
 | Load a Delivery Note: scan, reduce/remove, confirm | ✓ | | | | ✓ |
 | View invoices (Invoices screen) | ✓ | ✓ | | | ✓ |

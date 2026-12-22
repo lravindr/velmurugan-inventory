@@ -264,6 +264,12 @@ describe('items and rates (R1 ≥ R2 ≥ R3), set only on Approvals', () => {
     const item = { manufacturer_id: manufacturerId, name: 'Go pop jar', item_group: 'Go Pop' };
     assert.equal((await t.post('/items', t.adminToken, item)).status, 200);
     assert.equal((await t.post('/items', t.adminToken, item)).status, 409);
+    // Other capitals are the same item; another unit is a separate product (R18a).
+    assert.equal((await t.post('/items', t.adminToken, { ...item, name: 'GO POP JAR' })).status, 409);
+    assert.equal((await t.post('/items', t.adminToken, { ...item, name: 'go pop jar', content: '24 JAR' })).status, 200);
+    const other = (await t.post('/items', t.adminToken, { ...item, name: 'Go pop tub' })).body.id;
+    assert.equal((await t.put(`/items/${other}`, t.adminToken, { ...item, name: 'go POP jar' })).status, 409, 'nor by renaming');
+    assert.equal((await t.put(`/items/${other}`, t.adminToken, { ...item, name: 'Go Pop Tub', item_group: 'Tubs' })).status, 200, 'its own name in new capitals');
   });
 
   it("groups are optional, and an Admin or Super Admin can set, change or clear them for many items at once (R11d)", async () => {

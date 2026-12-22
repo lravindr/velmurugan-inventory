@@ -32,6 +32,17 @@ export async function setRates(c: Db, skuId: number, b: { r1: number; r2: number
   await audit(c, userId, 'SET_RATES', 'sku', skuId, { before: { r1: sku.r1, r2: sku.r2, r3: sku.r3 }, after: b });
 }
 
+/**
+ * A product is packaging + name + unit (+ MRP), rule 18a: the same name, packaging and unit in other capitals is the same
+ * item, so it's refused rather than created twice. A receipt's new item is checked the same way.
+ */
+async function refuseSameItem(c: Db, manufacturerId: number, b: { name: string; unit: string; content: string }, exceptId?: number) {
+  const dup = await one(c, `SELECT name, unit, content FROM item WHERE manufacturer_id = $1 AND upper(trim(name)) = upper($2)
+                              AND upper(trim(unit)) = upper($3) AND upper(trim(content)) = upper($4) AND id <> coalesce($5, 0) LIMIT 1`,
+    [manufacturerId, b.name, b.unit, b.content, exceptId ?? null]);
+  if (dup) throw new HttpError(409, `${dup.name} · ${dup.unit} · ${dup.content} already exists for this company`);
+}
+
 export async function itemRoutes(app: FastifyInstance) {
   app.get('/manufacturers', async (req) => {
     requireCap(req, 'items.view');
@@ -118,6 +129,7 @@ export async function itemRoutes(app: FastifyInstance) {
   app.post('/items', async (req) => {
     requireCap(req, 'items.manage');
     const b = itemBody.parse(req.body);
+    await refuseSameItem(pool, b.manufacturer_id, b);
     const i = await one(pool,
       `INSERT INTO item (manufacturer_id, name, unit, content, item_group, min_stock, active)
        VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
@@ -135,6 +147,7 @@ export async function itemRoutes(app: FastifyInstance) {
     if (!old) throw notFound('Item');
     if (b.manufacturer_id !== undefined && b.manufacturer_id !== old.manufacturer_id) throw new HttpError(400, "An item's company can't be changed");
     const group = (req.body as any)?.item_group === undefined ? old.item_group : b.item_group;
+    await refuseSameItem(pool, old.manufacturer_id, b, id);
     await pool.query(
       `UPDATE item SET name = $2, unit = $3, content = $4, item_group = $5, min_stock = $6, active = $7 WHERE id = $1`,
       [id, b.name, b.unit, b.content, group, b.min_stock, b.active]);

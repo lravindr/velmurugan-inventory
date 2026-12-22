@@ -42,6 +42,12 @@ describe('Delivery Notes are picked up by any Delivery Agent (R3c)', () => {
     assert.ok((await t.get('/loads', agent2.token)).body.some((l: any) => l.id === dn && l.agent_id === agent2.id));
   });
 
+  it('waiting notes are listed oldest first, so none is left at the bottom', async () => {
+    const a = (await handedOff(1)).dn, b = (await handedOff(1)).dn, c = (await handedOff(1)).dn;
+    const ids = (await t.get('/loads', agent.token)).body.filter((l: any) => !l.agent_id && l.status === 'OPEN').map((l: any) => l.id);
+    assert.deepEqual(ids.filter((id: number) => [a, b, c].includes(id)), [a, b, c]);
+  });
+
   it('only Delivery Agents (and the Super Admin) load; reps, Admins and Receiving Agents cannot', async () => {
     const { f, dn } = await handedOff(1);
     for (const u of [rep, admin, await t.makeUser('RECEIVING')]) {
