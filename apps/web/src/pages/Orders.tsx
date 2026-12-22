@@ -259,13 +259,6 @@ export function OrderEditor({ order, onClose, onSaved }: { order: any; onClose: 
     else setQty((q) => ({ ...q, [skuId]: reserved.current[skuId] ?? '' }));
     catalogue.reload();
   };
-  // Typing a quantity: reserved when the box is left (or Enter).
-  const typed = (skuId: number) => ({
-    value: qty[skuId] ?? '',
-    onChange: (v: string) => setQty({ ...qty, [skuId]: v }),
-    onBlur: () => commit(skuId, qty[skuId] ?? ''),
-    onKeyDown: (e: any) => { if (e.key === 'Enter') commit(skuId, qty[skuId] ?? ''); },
-  });
   // Closing refreshes the list when this screen created or changed an order (changes are already saved).
   // Done right after typing: the change is sent as the box is left, so wait for it before closing.
   const finish = async () => {
@@ -325,25 +318,20 @@ export function OrderEditor({ order, onClose, onSaved }: { order: any; onClose: 
         <>
           <p style={{ marginTop: 0 }}><b>{store?.store ?? store?.name}</b> · {store?.area} · {store?.district} · prices at R{store?.rate_tier}
             {isNew && !orderId && <button className="small link" style={{ marginLeft: 8 }} onClick={() => { setStoreId(null); setQty({}); }}>change store</button>}</p>
-          <p className="muted" style={{ marginTop: 0 }}>{phone ? 'Choose a company, then tap an item to enter its quantity. It is reserved at once.'
-            : 'Each quantity is reserved as soon as you enter it (leave the box or press Enter); 0 removes the item.'}</p>
-          {phone && mfr && (
+          <p className="muted" style={{ marginTop: 0 }}>Choose a company, then click an item to enter its quantity. It is reserved at once.</p>
+          {mfr && (
             <div className="row" style={{ margin: '0 0 8px', gap: 10 }}>
               <button type="button" className="secondary" onClick={() => { setMfr(''); setGroup(''); setItemQ(''); }}>‹ Companies</button>
               <b style={{ fontSize: 16 }}>{mfr}</b>
             </div>
           )}
-          {(!phone || mfr) && (
+          {mfr && (
           <div className="toolbar">
-            {!phone && <select value={mfr} onChange={(e) => { setMfr(e.target.value); setGroup(''); setItemQ(''); }}>
-              <option value="">All companies</option>
-              {companies.map((m) => <option key={m} value={m}>{m}</option>)}
-            </select>}
             {groups.length > 0 && <select value={group} onChange={(e) => setGroup(e.target.value)}>
               <option value="">All groups</option>
               {groups.map((g) => <option key={g} value={g}>{g}</option>)}
             </select>}
-            <input placeholder={mfr ? `Search ${mfr} items` : 'Search items'} value={itemQ} onChange={(e) => setItemQ(e.target.value)} style={{ width: phone ? undefined : 320 }} />
+            <input placeholder={`Search ${mfr} items`} value={itemQ} onChange={(e) => setItemQ(e.target.value)} style={{ width: phone ? undefined : 320 }} autoFocus={!phone} />
           </div>
           )}
           <Loading loading={catalogue.loading && !catalogue.data} error={catalogue.error} />
@@ -354,50 +342,33 @@ export function OrderEditor({ order, onClose, onSaved }: { order: any; onClose: 
                 : itemQ ? `No ${mfr ? mfr + ' ' : ''}items match "${itemQ}".` : `${mfr} has nothing in stock to order.`}
             </div>
           )}
-          {phone ? (
-            !mfr ? (
-              // Step 2 on a phone: what is on the order so far, then the companies to choose from.
-              <>
-                {chosenItems.length > 0 && <>
-                  <h4 style={{ margin: '4px 0 6px' }}>On this order</h4>
-                  <div className="cards" style={{ marginBottom: 14 }}>{chosenItems.map(itemCard)}</div>
-                </>}
-                <h4 style={{ margin: '4px 0 6px' }}>Choose a company</h4>
-                <div className="cards">
-                  {companies.map((m) => {
-                    const all = (catalogue.data ?? []).filter((x: any) => x.manufacturer === m);
-                    const on = chosenItems.filter((x) => x.manufacturer === m).length;
-                    return (
-                      <button key={m} type="button" className={'card' + (on ? ' ok' : '')} onClick={() => setMfr(m)}>
-                        <div className="line"><span className="t">{m}</span><span className="muted">›</span></div>
-                        <div className="s">{num(all.length)} items{on ? ` · ${num(on)} on this order` : ''}</div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </>
-            ) : (
-              <div className="cards">
-                {items.filter((x) => x.manufacturer === mfr).slice(0, 200).map(itemCard)}
+          {/* Every screen (R2a): what is on the order so far and the companies; then a company's items, each opening the quantity panel. */}
+          {!mfr ? (
+            <>
+              {chosenItems.length > 0 && <>
+                <h4 style={{ margin: '4px 0 6px' }}>On this order</h4>
+                <div className="cards wide-grid" style={{ marginBottom: 14 }}>{chosenItems.map(itemCard)}</div>
+              </>}
+              <h4 style={{ margin: '4px 0 6px' }}>Choose a company</h4>
+              <div className="cards wide-grid">
+                {companies.map((m) => {
+                  const all = (catalogue.data ?? []).filter((x: any) => x.manufacturer === m);
+                  const on = chosenItems.filter((x) => x.manufacturer === m).length;
+                  return (
+                    <button key={m} type="button" className={'card' + (on ? ' ok' : '')} onClick={() => setMfr(m)}>
+                      <div className="line"><span className="t">{m}</span><span className="muted">›</span></div>
+                      <div className="s">{num(all.length)} items{on ? ` · ${num(on)} on this order` : ''}</div>
+                    </button>
+                  );
+                })}
               </div>
-            )
+            </>
           ) : (
-          <div className="table-wrap" style={{ maxHeight: '55vh' }}>
-            <table className="grid">
-              <thead><tr><th>Company</th><th>Item</th><th>Packaging</th><th>Unit</th><th className="n">MRP</th><th className="n">Rate</th><th className="n">Available</th><th className="n">Qty</th></tr></thead>
-              <tbody>
-                {items.slice(0, 400).map((x) => (
-                  <tr key={x.sku_id} className={Number(qty[x.sku_id]) > 0 ? 'ok' : ''}>
-                    <td>{x.manufacturer}</td><td>{x.item}</td><td>{packaging(x)}</td><td>{pack(x)}</td><td className="n">{num(x.mrp)}</td>
-                    <td className="n">{money(x.rate)}</td><td className="n">{num(x.available_qty)}</td>
-                    <td className="n"><NumberInput {...typed(x.sku_id)} /></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+            <div className="cards wide-grid">
+              {items.filter((x) => x.manufacturer === mfr).slice(0, 300).map(itemCard)}
+            </div>
           )}
-          {!phone && items.length > 400 && <p className="muted">Showing 400 of {num(items.length)} — search to narrow down.</p>}
+          {mfr && items.filter((x) => x.manufacturer === mfr).length > 300 && <p className="muted">Showing 300 — pick a group or search to narrow down.</p>}
         </>
       )}
       {sheet && <QtySheet x={sheet} current={Number(qty[sheet.sku_id]) || 0} onClose={() => setSheet(null)}
@@ -415,7 +386,12 @@ function QtySheet({ x, current, onSave, onClose }: { x: any; current: number; on
   const n = Number(v) || 0;
   const max = Number(x.available_qty) + current;   // free now, plus what this order already holds
   return (
-    <div className="sheet-back" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div className="sheet-back" onMouseDown={(e) => e.target === e.currentTarget && onClose()}
+      onKeyDown={(e) => {
+        // Keyboard: Enter saves, Esc closes just this panel (not the order behind it).
+        if (e.key === 'Escape') { e.stopPropagation(); onClose(); }
+        if (e.key === 'Enter' && !(n > max || (n === 0 && current === 0))) { e.preventDefault(); e.stopPropagation(); onSave(n); }
+      }}>
       <div className="sheet" role="dialog" aria-label={`Quantity of ${x.item}`}>
         <div style={{ fontSize: 18, fontWeight: 700 }}>{x.item}</div>
         <div className="muted">{x.manufacturer} · {packLine(x)} · MRP {num(x.mrp)}</div>

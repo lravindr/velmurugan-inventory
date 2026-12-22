@@ -266,3 +266,8 @@ button.plus { width: 30px; height: 30px; padding: 0; border-radius: 50%; font-si
 .sheet-actions { display: flex; gap: 8px; margin-top: 16px; }
 .sheet-actions button { flex: 1; min-height: 48px; font-size: 16px; }
 .qty-badge { background: var(--yellow, #f5d31c); color: #111; border-radius: 12px; padding: 1px 10px; }
+@media (min-width: 701px) {
+  .cards.wide-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); }
+  .sheet-back { align-items: center; justify-content: center; }
+  .sheet { width: min(460px, 92vw); border-radius: 14px; }
+}
