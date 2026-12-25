@@ -44,8 +44,9 @@ function Letterhead({ s, title, right }: { s: any; title: string; right: ReactNo
 }
 
 /**
- * Delivery Note (R36a): one order, handed by the rep to the Delivery Agent. Per item + MRP, the barcodes to scan (oldest first) — or, once loaded,
- * the barcodes actually loaded with any swaps.
+ * Delivery Note (R36a): one order, handed by the rep to the Delivery Agent. Per item + MRP, the barcodes to scan (oldest first).
+ * It reads the same once loading starts or ends (product owner, Dec 2026): no ticks, no "loaded" counts or swap notes —
+ * the barcodes are the ones loaded so far plus the ones still to load.
  */
 export function DeliveryNote() {
   const { id } = useParams();
@@ -53,7 +54,12 @@ export function DeliveryNote() {
   const { data: s } = useLoad(() => api('/settings'), []);
   if (!data || !s) return <Loading loading={loading} error={error} />;
   const { load, items, lines } = data;
-  const swaps = items.reduce((t: number, x: any) => t + x.loaded.filter((b: any) => b.swapped_from).length, 0);
+  // Each barcode once, with how many of the item's qty it covers (loaded so far and still to load).
+  const codes = (x: any) => {
+    const m = new Map<string, number>();
+    for (const b of [...x.loaded, ...x.to_load]) m.set(b.barcode, (m.get(b.barcode) ?? 0) + b.qty);
+    return [...m.entries()];
+  };
   return (
     <>
       <div className="no-print toolbar"><Link className="btn" to="/orders">Back</Link><button onClick={() => window.print()}>Print</button></div>
@@ -68,14 +74,10 @@ export function DeliveryNote() {
             {items.map((x: any) => (
               <tr key={x.sku_id}>
                 <td>{x.manufacturer} · {x.item}</td><td>{packaging(x)}</td><td>{pack(x)}</td><td className="n">{num(x.mrp)}</td>
-                <td className="n"><b>{num(x.planned)}</b>{x.scanned > 0 && x.scanned < x.planned && <div className="muted">{num(x.scanned)} loaded</div>}</td>
+                <td className="n"><b>{num(x.planned)}</b></td>
                 <td>
                   {/* One barcode: just the code. Split across barcodes: each code with how many of the qty it covers. */}
-                  {(() => { const split = x.loaded.length + x.to_load.length > 1; return <>
-                  {x.loaded.map((b: any) => <div key={`l${b.barcode}${b.swapped_from}`}>✓ <b>{b.barcode}</b>{split && <> × {num(b.qty)}</>}
-                    {b.swapped_from && <> · <i>swap for {b.swapped_from}</i></>}</div>)}
-                  {x.to_load.map((b: any) => <div key={`t${b.barcode}`}><b>{b.barcode}</b>{split && <> × {num(b.qty)}</>}</div>)}
-                  </>; })()}
+                  {(() => { const c = codes(x); return c.map(([code, qty]) => <div key={code}><b>{code}</b>{c.length > 1 && <> × {num(qty)}</>}</div>); })()}
                   {load.status === 'OPEN' && x.planned > x.scanned && x.to_load.reduce((t: number, b: any) => t + b.qty, 0) < x.planned - x.scanned &&
                     <div className="muted">Not enough free stock for the rest</div>}
                 </td>
@@ -83,7 +85,7 @@ export function DeliveryNote() {
             ))}
           </tbody>
           <tfoot><tr><td colSpan={4} className="n"><b>Total qty</b></td><td className="n"><b>{num(items.reduce((t: number, x: any) => t + x.planned, 0))}</b></td>
-            <td>{swaps > 0 && `${num(swaps)} swap(s) for a unit of the same item + MRP`}</td></tr></tfoot>
+            <td /></tr></tfoot>
         </table>
       </div>
     </>
