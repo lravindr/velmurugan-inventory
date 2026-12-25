@@ -238,12 +238,12 @@ export function Receive() {
           Each send puts the units in stock, labelled with their batch barcode — print the labels straight away.{' '}
           <b>+</b> beside an item starts a new item; a new line appears as you fill in the last one. Keep unloading and send more;
           click <b>Truck done</b> when the truck is empty. All parts go on the truck's one receipt.
-          {!can('items.manage') && ' Reps can order them once a Super Admin approves the prices. New items get their group from an Admin later.'}</p>
+          {' Reps can order them once a Super Admin approves the prices. New items get their group from an Admin later.'}</p>
         <div className="toolbar" style={{ marginTop: 10 }}>
           <span className="grow" />
           <span>Total qty: <b>{totalBoxes}</b></span>
           {missingHeader && <span className="muted">Enter the {missingHeader} to start</span>}
-          <button disabled={busy || !!missingHeader} onClick={() => send(false)}>{busy ? 'Sending…' : can('items.manage') ? 'Put into stock' : 'Send for approval'}</button>
+          <button disabled={busy || !!missingHeader} onClick={() => send(false)}>{busy ? 'Sending…' : 'Send for approval'}</button>
           <button className="secondary" disabled={busy || !!missingHeader} onClick={() => send(true)}
             title="Sends any lines on screen and closes the truck">Truck done</button>
         </div>

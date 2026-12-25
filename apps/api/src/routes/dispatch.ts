@@ -108,7 +108,8 @@ export async function dispatchRoutes(app: FastifyInstance) {
        WHERE ($1::text IS NULL OR ld.status = $1) AND ($2::date IS NULL OR ld.load_date = $2)
          AND ($3::int IS NULL OR ld.agent_id = $3 OR (ld.agent_id IS NULL AND ld.status = 'OPEN'))
          AND (st.id IS NULL OR st.active)
-       ORDER BY (ld.status = 'OPEN' AND ld.agent_id IS NULL) DESC, ld.id DESC LIMIT 300`, [q.status ?? null, q.date || null, loadOwner(req)]);
+       ORDER BY (ld.status = 'OPEN' AND ld.agent_id IS NULL) DESC,
+                CASE WHEN ld.status = 'OPEN' AND ld.agent_id IS NULL THEN ld.id END, ld.id DESC LIMIT 300`, [q.status ?? null, q.date || null, loadOwner(req)]);
   });
 
   app.get('/loads/:id', async (req) => {

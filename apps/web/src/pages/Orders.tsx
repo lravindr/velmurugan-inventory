@@ -194,6 +194,7 @@ export function OrderEditor({ order, onClose, onSaved }: { order: any; onClose: 
   const startQty = () => Object.fromEntries((order.lines ?? []).filter((l: any) => l.open_qty > 0).map((l: any) => [l.sku_id, String(l.open_qty)]));
   const [qty, setQty] = useState<Record<number, string>>(startQty);
   const reserved = useRef<Record<number, string>>(startQty());   // what the server holds for this order
+  const onOpen = useRef(new Set(Object.keys(reserved.current).map(Number)));
   const qtyRef = useRef(qty);
   qtyRef.current = qty;
   const [savedAt, setSavedAt] = useState<string>('');
@@ -216,9 +217,11 @@ export function OrderEditor({ order, onClose, onSaved }: { order: any; onClose: 
     const term = itemQ.trim().toLowerCase();
     // Every item is listed, the order's own items first; company → group → search only narrow the rest.
     const picked = (x: any) => Number(qty[x.sku_id]) > 0;
+    // Only the items on the order when the screen opened come first; rows don't move while the rep types.
+    const first = (x: any) => Number(onOpen.current.has(x.sku_id));
     return list.filter((x) => picked(x) || ((!mfr || x.manufacturer === mfr) && (!group || x.item_group === group)
       && (!term || `${x.manufacturer} ${x.item} ${x.item_group ?? ''}`.toLowerCase().includes(term))))
-      .sort((a, b) => Number(picked(b)) - Number(picked(a)));
+      .sort((a, b) => first(b) - first(a));
   }, [catalogue.data, itemQ, qty, order.lines, mfr, group]);
   const companies = useMemo(() => [...new Set<string>((catalogue.data ?? []).map((x: any) => x.manufacturer))].sort(), [catalogue.data]);
   const groups = useMemo(() => (!mfr ? [] : [...new Set<string>((catalogue.data ?? [])
@@ -232,7 +235,8 @@ export function OrderEditor({ order, onClose, onSaved }: { order: any; onClose: 
   // Sends one item's new quantity at once; the server reserves or releases it (all of the order's lines are sent, the
   // server applies only what changed). Refused → back to what is reserved, with the reason shown.
   const pending = useRef<Promise<unknown>>(Promise.resolve());
-  const refused = useRef(false);
+  // When a change was last refused: Done stays open only if that happened just now, so the rep sees why.
+  const refusedAt = useRef(0);
   const commit = (skuId: number, value: string) => {
     pending.current = pending.current.then(() => save1(skuId, value));   // one change at a time, in order
     return pending.current;
@@ -248,7 +252,7 @@ export function OrderEditor({ order, onClose, onSaved }: { order: any; onClose: 
       else await api(`/orders/${id}/lines`, { method: 'PUT', body });
       return true;
     });
-    refused.current = !ok;
+    if (!ok) refusedAt.current = Date.now();
     if (ok) { reserved.current = next; setSavedAt(new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })); }
     else setQty((q) => ({ ...q, [skuId]: reserved.current[skuId] ?? '' }));
     catalogue.reload();
@@ -266,7 +270,7 @@ export function OrderEditor({ order, onClose, onSaved }: { order: any; onClose: 
     // Anything typed but not yet sent (e.g. Done clicked straight from the box) is saved first.
     for (const [sku, q] of Object.entries(qtyRef.current)) if ((reserved.current[Number(sku)] ?? '') !== (q ?? '')) commit(Number(sku), q ?? '');
     await pending.current;
-    if (refused.current) return;   // a refused change stays on screen with its reason
+    if (Date.now() - refusedAt.current < 1500) return;   // refused just now: stay, with the reason on screen
     return orderIdRef.current ? onSaved() : onClose();
   };
 
